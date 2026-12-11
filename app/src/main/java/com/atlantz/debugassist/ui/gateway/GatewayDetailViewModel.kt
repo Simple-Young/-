@@ -85,11 +85,66 @@ class GatewayDetailViewModel(
             _overviewError.value = null
             try {
                 _overview.value = api.fetchOverview()
+                enrichDevicesFromDb()
             } catch (e: Exception) {
                 _overviewError.value = "获取失败: ${e.message}（确认网关 Web 服务在 :8080）"
             } finally {
                 _overviewLoading.value = false
             }
+        }
+    }
+
+    /** deviceName -> db metadata (version / createTime / modelId) from BaseInfo. */
+    data class DeviceDbMeta(
+        val version: String,
+        val createTime: String,
+        val modelId: String,
+    )
+
+    private val _deviceMeta = MutableStateFlow<Map<String, DeviceDbMeta>>(emptyMap())
+    val deviceMeta: StateFlow<Map<String, DeviceDbMeta>> = _deviceMeta
+
+    /**
+     * Download gateway.db and read BaseInfo to fill fields the HTTP API
+     * doesn't provide (version, add time, module id).
+     */
+    private suspend fun enrichDevicesFromDb() {
+        runCatching {
+            val ctx = DebugAssistApp.get()
+            val local = File(ctx.cacheDir, "meta_gateway.db")
+            ssh.fetchFile("/root/gateway.db", local)
+            val db = android.database.sqlite.SQLiteDatabase.openDatabase(
+                local.path, null, android.database.sqlite.SQLiteDatabase.OPEN_READONLY
+            )
+            val map = mutableMapOf<String, DeviceDbMeta>()
+            db.rawQuery(
+                "SELECT MACAddress, Version, CreateTime, ModelId FROM BaseInfo", null
+            ).use { cur ->
+                while (cur.moveToNext()) {
+                    val mac = cur.getString(0) ?: continue
+                    val version = cur.getString(1) ?: ""
+                    val rawTime = cur.getLong(2)
+                    val modelId = cur.getString(3) ?: ""
+                    map[mac] = DeviceDbMeta(
+                        version = version,
+                        createTime = formatDbTime(rawTime),
+                        modelId = modelId,
+                    )
+                }
+            }
+            db.close()
+            _deviceMeta.value = map
+        }
+    }
+
+    private fun formatDbTime(raw: Long): String {
+        // BindInfo uses unix seconds; BaseInfo may use a device-relative base.
+        // Values in a plausible unix-second range get formatted, others shown raw.
+        return if (raw in 1_000_000_000..4_000_000_000) {
+            java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US)
+                .format(java.util.Date(raw * 1000))
+        } else {
+            raw.toString()
         }
     }
 

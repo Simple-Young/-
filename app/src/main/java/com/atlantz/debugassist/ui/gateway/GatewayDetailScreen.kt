@@ -422,35 +422,48 @@ private fun WebTab(vm: GatewayDetailViewModel) {
                 }
             }
 
-            // 设备列表卡
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                        Text("子设备 (${o.deviceTotal})", style = MaterialTheme.typography.titleSmall)
-                        Text(
-                            "在线 ${o.devices.count { it.online }} / 离线 ${o.devices.count { !it.online }}",
-                            style = MaterialTheme.typography.labelSmall,
-                        )
-                    }
-                    o.devices.forEach { d ->
+            // 子设备卡片（版本/添加时间/厂商/模组ID 来自 /root/gateway.db BaseInfo）
+            val deviceMeta by vm.deviceMeta.collectAsState()
+            Text(
+                "子设备 (${o.deviceTotal})  在线 ${o.devices.count { it.online }} / 离线 ${o.devices.count { !it.online }}",
+                style = MaterialTheme.typography.titleSmall,
+            )
+            o.devices.forEach { d ->
+                val meta = deviceMeta[d.deviceName]
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(d.displayName, style = MaterialTheme.typography.bodySmall)
-                                Text(
-                                    "${d.deviceName}  ${d.productKey}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontFamily = FontFamily.Monospace,
-                                )
-                            }
+                            Text(
+                                d.displayName,
+                                style = MaterialTheme.typography.titleSmall,
+                                modifier = Modifier.weight(1f),
+                            )
                             Text(
                                 if (d.online) "在线" else "离线",
-                                style = MaterialTheme.typography.labelSmall,
+                                style = MaterialTheme.typography.labelMedium,
                                 color = if (d.online) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
                             )
+                        }
+                        Text(
+                            "${d.deviceName}  ${d.productKey}",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace,
+                        )
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            InfoLine("厂商", "智居")
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            InfoLine("版本号", meta?.version?.ifBlank { null } ?: "—")
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            InfoLine("模组 ID", meta?.modelId?.ifBlank { null } ?: "—")
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            InfoLine("添加时间", meta?.createTime?.ifBlank { null } ?: "—")
                         }
                     }
                 }
@@ -681,7 +694,6 @@ private fun PairingTab(vm: GatewayDetailViewModel) {
     val seconds by vm.pairingSeconds.collectAsState()
     val logs by vm.pairingLogs.collectAsState()
     var secondsInput by rememberSaveable { mutableStateOf("60") }
-    var topicInput by rememberSaveable { mutableStateOf("") }
 
     Column(
         modifier = Modifier
@@ -723,29 +735,7 @@ private fun PairingTab(vm: GatewayDetailViewModel) {
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = { vm.startPairingHttp() }) { Text("通过 8080 HTTP 配网") }
-                    Button(onClick = { vm.startPairingMqtt() }) { Text("通过 MQTT 下发") }
                 }
-            }
-        }
-
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("MQTT 高级（可选）", style = MaterialTheme.typography.titleSmall)
-                Text(
-                    "默认 topic 由 UDP 心跳自动构造：rexense/{model}/{deviceId}/message/up",
-                    style = MaterialTheme.typography.labelSmall,
-                )
-                OutlinedTextField(
-                    value = topicInput,
-                    onValueChange = {
-                        topicInput = it
-                        vm.setPairingMqttTopic(it.ifBlank { null })
-                    },
-                    label = { Text("自定义下发 topic（留空自动）") },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                )
             }
         }
 
