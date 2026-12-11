@@ -1,0 +1,248 @@
+package com.atlantz.debugassist.ui.gateway
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.atlantz.debugassist.DebugAssistApp
+import com.atlantz.debugassist.data.SettingsRepository
+import com.atlantz.debugassist.net.mqtt.MqttClientWrapper
+import com.atlantz.debugassist.net.scan.GatewayDiscovery
+import com.atlantz.debugassist.net.scan.GatewayInfo
+import com.atlantz.debugassist.net.scan.GwType
+import com.atlantz.debugassist.net.ssh.SshSessionManager
+import com.atlantz.debugassist.net.telnet.TelnetSessionManager
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import java.io.File
+
+data class IpkPackage(val name: String, val version: String)
+
+/**
+ * Per-gateway tool page. Hosts the interactive terminal, IPK package management
+ * (via SFTP upload + opkg), live log streaming (logread -f), web admin entry,
+ * and an MQTT client aimed at the gateway's broker.
+ */
+class GatewayDetailViewModel(
+    val ip: String,
+    val type: GwType,
+    private val settings: SettingsRepository,
+) : ViewModel() {
+
+    // Known platform defaults; overridden by previously saved per-device credentials.
+    private fun defaultUser() = if (type == GwType.PLC) "root" else "root"
+    private fun defaultPassword() = if (type == GwType.PLC) "1234321" else "admin"
+
+    val ssh = SshSessionManager()
+    val telnet = TelnetSessionManager()
+    val mqtt = MqttClientWrapper()
+    val discovery = com.atlantz.debugassist.net.scan.GatewayDiscovery()
+
+    private val _gwInfo = MutableStateFlow<com.atlantz.debugassist.net.scan.GatewayInfo?>(null)
+    val gwInfo: StateFlow<com.atlantz.debugassist.net.scan.GatewayInfo?> = _gwInfo
+
+    private val _busy = MutableStateFlow(false)
+    val busy: StateFlow<Boolean> = _busy
+
+    // IPK management
+    private val _ipkPackages = MutableStateFlow<List<IpkPackage>>(emptyList())
+    val ipkPackages: StateFlow<List<IpkPackage>> = _ipkPackages
+
+    private val _ipkLogs = MutableStateFlow<List<String>>(emptyList())
+    val ipkLogs: StateFlow<List<String>> = _ipkLogs
+
+    private val _logSource = MutableStateFlow("logread -f")
+    val logSource: StateFlow<String> = _logSource
+
+    private val _logSaving = MutableStateFlow(false)
+    val logSaving: StateFlow<Boolean> = _logSaving
+
+    private val _savedPath = MutableStateFlow<String?>(null)
+    val savedPath: StateFlow<String?> = _savedPath
+
+    private var mqttPort = 1883
+    private var httpPort = 8080
+
+    fun sshPort(): Int = 22
+    fun telnetPort(): Int = 23
+    fun httpPort(): Int = httpPort
+    fun mqttPort(): Int = mqttPort
+
+    private var connectJob: Job? = null
+
+    /** Connect the appropriate terminal channel; auto-login for telnet. */
+    fun connectTerminal() {
+        if (connectJob?.isActive == true) return
+        connectJob = viewModelScope.launch {
+            // Learn ports from the UDP heartbeat if available.
+            discovery.start()
+            val info = discovery.waitFor(ip, 4000)
+            _gwInfo.value = info
+            info?.let {
+                mqttPort = it.mqttPort
+                httpPort = it.httpPort
+            }
+
+            val cred = settings.deviceCred(ip).first()
+                ?: SettingsRepository.DeviceCred(ip, defaultUser(), defaultPassword())
+
+            when (type) {
+                GwType.PLC -> {
+                    telnet.connect(ip, telnetPort())
+                    if (telnet.state.value == com.atlantz.debugassist.net.telnet.TelnetState.CONNECTED) {
+                        settings.saveDeviceCred(ip, cred.user, cred.password)
+                        delay(1000)
+                        telnet.send(cred.user)
+                        delay(800)
+                        if (cred.password.isNotBlank()) telnet.send(cred.password)
+                    }
+                }
+                else -> {
+                    ssh.connect(ip, sshPort(), cred.user, cred.password)
+                    if (ssh.state.value == com.atlantz.debugassist.net.ssh.SshState.CONNECTED) {
+                        settings.saveDeviceCred(ip, cred.user, cred.password)
+                    }
+                }
+            }
+        }
+    }
+
+    val terminalState: StateFlow<*> get() = if (type == GwType.PLC) telnet.state else ssh.state
+    val terminalLines: StateFlow<List<com.atlantz.debugassist.ui.components.TerminalLine>>
+        get() = if (type == GwType.PLC) telnet.lines else ssh.lines
+
+    fun sendCommand(cmd: String) {
+        viewModelScope.launch {
+            if (type == GwType.PLC) telnet.send(cmd) else ssh.send(cmd)
+        }
+    }
+
+    // ---------------- IPK management (zigbee, SSH-based) ----------------
+
+    private fun ipkLog(msg: String) {
+        val ts = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date())
+        val updated = _ipkLogs.value + "[$ts] $msg"
+        _ipkLogs.value = if (updated.size > 300) updated.takeLast(300) else updated
+    }
+
+    fun listInstalledPackages() {
+        viewModelScope.launch {
+            _busy.value = true
+            try {
+                ipkLog("拉取已安装包列表...")
+                val out = ssh.execCmd("opkg list-installed")
+                val pkgs = out.lineSequence()
+                    .map { it.trim() }
+                    .filter { it.isNotBlank() && it.contains(' ') }
+                    .map { line ->
+                        val parts = line.split(" - ", limit = 2)
+                        if (parts.size == 2) IpkPackage(parts[0].trim(), parts[1].trim())
+                        else IpkPackage(line, "")
+                    }
+                    .toList()
+                _ipkPackages.value = pkgs
+                ipkLog("共 ${pkgs.size} 个包")
+            } catch (e: Exception) {
+                ipkLog("失败: ${e.message}")
+            } finally {
+                _busy.value = false
+            }
+        }
+    }
+
+    fun removePackage(pkg: String) {
+        viewModelScope.launch {
+            _busy.value = true
+            try {
+                ipkLog("卸载 $pkg ...")
+                val out = ssh.execCmd("opkg remove $pkg").trim()
+                ipkLog(out.ifBlank { "opkg remove $pkg 完成" })
+            } catch (e: Exception) {
+                ipkLog("卸载失败: ${e.message}")
+            } finally {
+                _busy.value = false
+            }
+        }
+    }
+
+    fun installPackage(localFile: File) {
+        viewModelScope.launch {
+            _busy.value = true
+            try {
+                val remotePath = "/tmp/${localFile.name}"
+                ipkLog("上传 ${localFile.name} (${localFile.length() / 1024}KB) 到 $remotePath ...")
+                ssh.sftpPut(localFile, remotePath)
+                ipkLog("上传完成，执行 opkg install ...")
+                val out = ssh.execCmd("opkg install $remotePath").trim()
+                ipkLog(out.ifBlank { "opkg install 完成" })
+            } catch (e: Exception) {
+                ipkLog("安装失败: ${e.message}")
+            } finally {
+                _busy.value = false
+            }
+        }
+    }
+
+    // ---------------- live logs ----------------
+
+    fun setLogSource(cmd: String) {
+        _logSource.value = cmd
+    }
+
+    fun startLog() {
+        viewModelScope.launch {
+            if (type == GwType.PLC) telnet.send(_logSource.value) else ssh.send(_logSource.value)
+        }
+    }
+
+    fun stopLog() {
+        viewModelScope.launch {
+            // Ctrl-C to stop tailing
+            if (type == GwType.PLC) telnet.sendRaw("\u0003") else ssh.sendRaw("\u0003")
+        }
+    }
+
+    /** Save current terminal (log) content to a timestamped file in app storage. */
+    fun saveLogs() {
+        viewModelScope.launch {
+            _logSaving.value = true
+            try {
+                val ctx = DebugAssistApp.get()
+                val dir = ctx.getExternalFilesDir("logs") ?: ctx.filesDir
+                val ts = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US)
+                    .format(java.util.Date())
+                val f = File(dir, "gateway_${ip.replace('.', '_')}_$ts.log")
+                val text = (if (type == GwType.PLC) telnet.lines.value else ssh.lines.value)
+                    .joinToString("\n") { "[${it.time}] ${it.text}" }
+                f.writeText(text)
+                _savedPath.value = f.absolutePath
+            } catch (_: Exception) {
+                _savedPath.value = null
+            } finally {
+                _logSaving.value = false
+            }
+        }
+    }
+
+    // ---------------- MQTT ----------------
+
+    fun connectMqtt() {
+        viewModelScope.launch {
+            mqtt.connect(ip, mqttPort, null, null)
+        }
+    }
+
+    override fun onCleared() {
+        discovery.stop()
+        super.onCleared()
+    }
+
+    class Factory(private val ip: String, private val type: GwType) : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>): T =
+            GatewayDetailViewModel(ip, type, DebugAssistApp.get().settings) as T
+    }
+}

@@ -1,0 +1,49 @@
+package com.atlantz.debugassist.ui.gateway
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.atlantz.debugassist.net.scan.LanScanner
+import com.atlantz.debugassist.net.scan.PortInfo
+import com.atlantz.debugassist.net.scan.ScanState
+import com.atlantz.debugassist.net.scan.ScannedDevice
+import com.atlantz.debugassist.util.NetUtil
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+
+class GatewayViewModel : ViewModel() {
+
+    val scanner = LanScanner()
+
+    val scanState: StateFlow<ScanState> = scanner.state
+    val devices: StateFlow<List<ScannedDevice>> = scanner.devices
+    val progress: StateFlow<Float> = scanner.progress
+
+    private val _localIp = MutableStateFlow(NetUtil.localIpv4Addresses().firstOrNull() ?: "")
+    val localIp: StateFlow<String> = _localIp
+
+    private var scanJob: Job? = null
+
+    fun startScan() {
+        val ip = _localIp.value
+        if (ip.isBlank()) {
+            _localIp.value = NetUtil.localIpv4Addresses().firstOrNull() ?: ""
+            if (_localIp.value.isBlank()) return
+        }
+        scanJob = viewModelScope.launch {
+            scanner.scan(_localIp.value)
+        }
+    }
+
+    fun stopScan() {
+        scanner.cancel()
+        scanJob?.cancel()
+    }
+
+    class Factory : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>): T = GatewayViewModel() as T
+    }
+}
