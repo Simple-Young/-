@@ -175,6 +175,22 @@ class GatewayApiClient(private val host: String, private val httpPort: Int) {
     }
 
     /**
+     * Remove a child device: POST /device/remove {"deviceName": ...}.
+     * Verified on rg002: gateway responds Success even for unknown names.
+     */
+    suspend fun deleteDevice(deviceName: String): String {
+        if (token == null) login()
+        val text = http(
+            "POST", "/device/remove",
+            """{"deviceName":"$deviceName"}"""
+        )
+        val json = runCatching { JSONObject(text) }.getOrNull()
+        return if (json != null) {
+            if (json.optInt("code", -1) == 200) "" else json.optString("message", "删除失败")
+        } else "响应解析失败"
+    }
+
+    /**
      * Child-device logs via POST /log/list (no params; the gateway returns the
      * full buffer). Entries carry motion/battery/property reports per device.
      */

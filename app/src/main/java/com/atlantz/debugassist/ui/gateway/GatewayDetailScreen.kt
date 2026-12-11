@@ -441,54 +441,88 @@ private fun WebTab(vm: GatewayDetailViewModel) {
                 }
             }
 
-            // 子设备卡片（版本/添加时间/厂商/模组ID 来自 /root/gateway.db BaseInfo）
+            // 子设备卡片（两列一排；版本/添加时间/厂商/模组ID 来自两个数据库）
             val deviceMeta by vm.deviceMeta.collectAsState()
+            var confirmDelete by rememberSaveable { mutableStateOf<String?>(null) }
             Text(
                 "子设备 (${o.deviceTotal})  在线 ${o.devices.count { it.online }} / 离线 ${o.devices.count { !it.online }}",
                 style = MaterialTheme.typography.titleSmall,
             )
-            o.devices.forEach { d ->
-                val meta = deviceMeta[d.deviceName]
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
+            o.devices.chunked(2).forEach { rowDevices ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    rowDevices.forEach { d ->
+                        val meta = deviceMeta[d.deviceName]
+                        Card(
+                            modifier = Modifier.weight(1f),
+                            colors = androidx.compose.material3.CardDefaults.cardColors(
+                                containerColor = if (d.online)
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.3f)
+                                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                            ),
                         ) {
-                            Text(
-                                d.displayName,
-                                style = MaterialTheme.typography.titleSmall,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Text(
-                                if (d.online) "在线" else "离线",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (d.online) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-                            )
-                        }
-                        Text(
-                            "${d.deviceName}  ${d.productKey}",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontFamily = FontFamily.Monospace,
-                        )
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            InfoLine("厂商", meta?.vendor?.ifBlank { null } ?: "—")
-                        }
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            InfoLine("版本号", meta?.version?.ifBlank { null } ?: "—")
-                        }
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            InfoLine("DateCode", meta?.dateCode?.ifBlank { null } ?: "—")
-                        }
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            InfoLine("模组 ID", meta?.modelId?.ifBlank { null } ?: "—")
-                        }
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            InfoLine("添加时间", meta?.createTime?.ifBlank { null } ?: "—")
+                            Column(
+                                modifier = Modifier.padding(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        if (d.online) "● 在线" else "● 离线",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (d.online) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.outline,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    TextButton(
+                                        onClick = { confirmDelete = d.deviceName },
+                                        contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
+                                    ) {
+                                        Text(
+                                            "删除",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.error,
+                                        )
+                                    }
+                                }
+                                Text(
+                                    d.displayName,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    maxLines = 2,
+                                )
+                                Text(
+                                    d.deviceName,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontFamily = FontFamily.Monospace,
+                                )
+                                InfoLine("厂商", meta?.vendor?.ifBlank { null } ?: "—")
+                                InfoLine("版本", meta?.version?.ifBlank { null } ?: "—")
+                                InfoLine("模组", meta?.modelId?.ifBlank { null } ?: "—")
+                                InfoLine("添加", meta?.createTime?.ifBlank { null } ?: "—")
+                            }
                         }
                     }
+                    // 奇数个时补齐空位保持两列对齐
+                    if (rowDevices.size == 1) Spacer(Modifier.weight(1f))
                 }
+            }
+
+            confirmDelete?.let { name ->
+                androidx.compose.material3.AlertDialog(
+                    onDismissRequest = { confirmDelete = null },
+                    title = { Text("确认删除子设备？") },
+                    text = { Text("将从网关移除 $name，该操作不可撤销。") },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            confirmDelete = null
+                            vm.deleteDevice(name)
+                        }) { Text("删除", color = MaterialTheme.colorScheme.error) }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { confirmDelete = null }) { Text("取消") }
+                    },
+                )
             }
         }
 

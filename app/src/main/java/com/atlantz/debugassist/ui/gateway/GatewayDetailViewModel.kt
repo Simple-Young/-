@@ -209,6 +209,26 @@ class GatewayDetailViewModel(
             .format(java.util.Date((raw + base) * 1000))
     }
 
+    /** 删除子设备（POST /device/remove），成功后刷新列表与数据库元数据。 */
+    fun deleteDevice(deviceName: String) {
+        viewModelScope.launch {
+            _overviewLoading.value = true
+            try {
+                val err = api.deleteDevice(deviceName)
+                if (err.isNotBlank()) {
+                    _overviewError.value = "删除失败: $err"
+                } else {
+                    _overviewError.value = null
+                    fetchOverview()
+                }
+            } catch (e: Exception) {
+                _overviewError.value = "删除失败: ${e.message}"
+            } finally {
+                _overviewLoading.value = false
+            }
+        }
+    }
+
     // Child-device logs (POST /log/list)
 
     private val _deviceLogs = MutableStateFlow<List<com.atlantz.debugassist.net.gateway.DeviceLogEntry>>(emptyList())
