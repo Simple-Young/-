@@ -93,6 +93,33 @@ class GatewayDetailViewModel(
         }
     }
 
+    // Child-device logs (POST /log/list)
+
+    private val _deviceLogs = MutableStateFlow<List<com.atlantz.debugassist.net.gateway.DeviceLogEntry>>(emptyList())
+    val deviceLogs: StateFlow<List<com.atlantz.debugassist.net.gateway.DeviceLogEntry>> = _deviceLogs
+
+    private val _deviceLogsLoading = MutableStateFlow(false)
+    val deviceLogsLoading: StateFlow<Boolean> = _deviceLogsLoading
+
+    private val _logSourceFilter = MutableStateFlow<String?>(null) // null = all
+    val logSourceFilter: StateFlow<String?> = _logSourceFilter
+
+    fun setLogSourceFilter(source: String?) {
+        _logSourceFilter.value = source
+    }
+
+    fun fetchDeviceLogs() {
+        viewModelScope.launch {
+            _deviceLogsLoading.value = true
+            try {
+                _deviceLogs.value = api.fetchDeviceLogs()
+            } catch (_: Exception) {
+            } finally {
+                _deviceLogsLoading.value = false
+            }
+        }
+    }
+
     private var mqttPort = 1883
     private var httpPort = 8080
 

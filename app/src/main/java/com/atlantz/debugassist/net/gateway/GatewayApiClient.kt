@@ -29,6 +29,15 @@ data class GatewayOverview(
     )
 }
 
+/** One child-device log entry from POST /log/list. */
+data class DeviceLogEntry(
+    val timestampMs: Long,
+    val level: String,
+    val deviceName: String,
+    val source: String,
+    val content: String,
+)
+
 /**
  * Client for the gateway's local management API (Libuhttpd + Vue SPA backend,
  * base path /api/v1, token auth via the Authorization header).
@@ -145,5 +154,26 @@ class GatewayApiClient(private val host: String, private val httpPort: Int) {
             plugins = plugins,
             devices = devices,
         )
+    }
+
+    /**
+     * Child-device logs via POST /log/list (no params; the gateway returns the
+     * full buffer). Entries carry motion/battery/property reports per device.
+     */
+    suspend fun fetchDeviceLogs(): List<DeviceLogEntry> {
+        if (token == null) login()
+        val text = http("POST", "/log/list")
+        val root = ok(text) ?: return emptyList()
+        val arr = root.optJSONArray("data") ?: return emptyList()
+        return (0 until arr.length()).mapNotNull { i ->
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+            DeviceLogEntry(
+                timestampMs = o.optLong("time", 0L),
+                level = o.optString("level"),
+                deviceName = o.optString("deviceName"),
+                source = o.optString("source"),
+                content = o.optString("content"),
+            )
+        }
     }
 }

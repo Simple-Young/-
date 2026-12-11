@@ -453,8 +453,87 @@ private fun WebTab(vm: GatewayDetailViewModel) {
                 }
             }
         }
+
+        // 子设备日志卡（POST /log/list）
+        val deviceLogs by vm.deviceLogs.collectAsState()
+        val logsLoading by vm.deviceLogsLoading.collectAsState()
+        val logFilter by vm.logSourceFilter.collectAsState()
+        val sources = remember(deviceLogs) {
+            deviceLogs.map { it.source }.filter { it.isNotBlank() }.distinct()
+        }
+        val shownLogs = remember(deviceLogs, logFilter) {
+            val list = if (logFilter.isNullOrBlank()) deviceLogs
+            else deviceLogs.filter { it.source == logFilter }
+            list.takeLast(100).reversed()
+        }
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                    Text("子设备日志", style = MaterialTheme.typography.titleSmall)
+                    OutlinedButton(onClick = { vm.fetchDeviceLogs() }, enabled = !logsLoading) {
+                        Text(if (logsLoading) "拉取中..." else "刷新")
+                    }
+                }
+                if (sources.isNotEmpty()) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        androidx.compose.material3.FilterChip(
+                            selected = logFilter.isNullOrBlank(),
+                            onClick = { vm.setLogSourceFilter(null) },
+                            label = { Text("全部", style = MaterialTheme.typography.labelSmall) },
+                        )
+                        sources.take(3).forEach { s ->
+                            androidx.compose.material3.FilterChip(
+                                selected = logFilter == s,
+                                onClick = { vm.setLogSourceFilter(s) },
+                                label = {
+                                    Text(
+                                        s.takeLast(6),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontFamily = FontFamily.Monospace,
+                                    )
+                                },
+                            )
+                        }
+                    }
+                }
+                if (shownLogs.isEmpty()) {
+                    Text(
+                        if (deviceLogs.isEmpty()) "（点「刷新」拉取设备日志）" else "（当前过滤无日志）",
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                }
+                shownLogs.forEach { entry ->
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                formatLogTime(entry.timestampMs),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontFamily = FontFamily.Monospace,
+                            )
+                            Text(
+                                entry.source.ifBlank { "gateway" },
+                                style = MaterialTheme.typography.labelSmall,
+                                fontFamily = FontFamily.Monospace,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                        Text(
+                            entry.content.take(200),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace,
+                        )
+                    }
+                }
+            }
+        }
     }
 }
+
+private fun formatLogTime(ms: Long): String =
+    if (ms <= 0) "?" else java.text.SimpleDateFormat(
+        "MM-dd HH:mm:ss", java.util.Locale.US
+    ).format(java.util.Date(ms))
 
 @Composable
 private fun InfoLine(label: String, value: String) {
