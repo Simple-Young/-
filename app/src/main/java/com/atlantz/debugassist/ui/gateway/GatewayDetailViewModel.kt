@@ -390,17 +390,162 @@ class GatewayDetailViewModel(
         }
     }
 
-    // ---------------- MQTT ----------------
+    // ---------------- 数据库（/root 下 SQLite 文件） ----------------
+
+    data class DbFile(val path: String, val sizeKb: Long, val mtime: String)
+
+    data class DbTable(val name: String, val rowCount: Int)
+
+    data class DbResult(val columns: List<String>, val rows: List<List<String>>)
+
+    private val _dbFiles = MutableStateFlow<List<DbFile>>(emptyList())
+    val dbFiles: StateFlow<List<DbFile>> = _dbFiles
+
+    private val _dbOpenFile = MutableStateFlow<String?>(null)
+    val dbOpenFile: StateFlow<String?> = _dbOpenFile
+
+    private val _dbTables = MutableStateFlow<List<DbTable>>(emptyList())
+    val dbTables: StateFlow<List<DbTable>> = _dbTables
+
+    private val _dbSelectedTable = MutableStateFlow<String?>(null)
+    val dbSelectedTable: StateFlow<String?> = _dbSelectedTable
+
+    private val _dbRows = MutableStateFlow<DbResult?>(null)
+    val dbRows: StateFlow<DbResult?> = _dbRows
+
+    private val _dbBusy = MutableStateFlow(false)
+    val dbBusy: StateFlow<Boolean> = _dbBusy
+
+    private val _dbError = MutableStateFlow<String?>(null)
+    val dbError: StateFlow<String?> = _dbError
+
+    private var dbHandle: android.database.sqlite.SQLiteDatabase? = null
+
+    fun listDbFiles() {
+        viewModelScope.launch {
+            _dbBusy.value = true
+            try {
+                // glob form so filenames carry the full /root/ path
+                val out = ssh.execCmd("ls -la /root/*.db /root/database* 2>/dev/null")
+                val files = out.lineSequence()
+                    .map { com.atlantz.debugassist.util.AnsiStripper.strip(it).trim() }
+                    .filter { it.startsWith("-") && it.contains("/root/") }
+                    .mapNotNull { line ->
+                        val parts = line.split(Regex("\\s+"))
+                        if (parts.size < 9) return@mapNotNull null
+                        // busybox ls: -rw-r--r-- 1 root root 45056 Dec 11 10:42 /root/gateway.db
+                        DbFile(
+                            path = parts[8],
+                            sizeKb = parts[4].toLongOrNull()?.div(1024)?.plus(1) ?: 0,
+                            mtime = "${parts[5]} ${parts[6]} ${parts[7]}",
+                        )
+                    }
+                    .filter { !it.path.endsWith("-wal") && !it.path.endsWith("-shm") }
+                    .toList()
+                _dbFiles.value = files
+            } catch (e: Exception) {
+                _dbError.value = "列出数据库失败: ${e.message}"
+            } finally {
+                _dbBusy.value = false
+            }
+        }
+    }
+
+    /** Download the db from the gateway and open it read-only locally. */
+    fun openDb(path: String) {
+        viewModelScope.launch {
+            _dbBusy.value = true
+            _dbError.value = null
+            try {
+                val ctx = DebugAssistApp.get()
+                val local = File(ctx.cacheDir, "remote_" + path.substringAfterLast('/'))
+                ssh.fetchFile(path, local)
+                dbHandle?.close()
+                dbHandle = android.database.sqlite.SQLiteDatabase.openDatabase(
+                    local.path, null, android.database.sqlite.SQLiteDatabase.OPEN_READONLY
+                )
+                _dbOpenFile.value = path
+                val tables = mutableListOf<DbTable>()
+                dbHandle?.rawQuery(
+                    "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
+                    null
+                )?.use { cur ->
+                    while (cur.moveToNext()) {
+                        val name = cur.getString(0)
+                        val count = runCatching {
+                            dbHandle?.rawQuery("SELECT COUNT(*) FROM \"$name\"", null)?.use { c ->
+                                if (c.moveToFirst()) c.getLong(0) else 0
+                            } ?: 0
+                        }.getOrDefault(0)
+                        tables.add(DbTable(name, count.toInt()))
+                    }
+                }
+                _dbTables.value = tables
+                _dbSelectedTable.value = null
+                _dbRows.value = null
+            } catch (e: Exception) {
+                _dbError.value = "打开失败: ${e.message}"
+            } finally {
+                _dbBusy.value = false
+            }
+        }
+    }
+
+    /** Browse a table (first 200 rows). */
+    fun browseTable(name: String) {
+        runDbQuery("SELECT * FROM \"$name\" LIMIT 200", name)
+    }
+
+    /** Run a read-only query entered by the user. */
+    fun runUserQuery(sql: String) {
+        val trimmed = sql.trim()
+        if (!trimmed.startsWith("SELECT", ignoreCase = true) &&
+            !trimmed.startsWith("PRAGMA", ignoreCase = true)
+        ) {
+            _dbError.value = "仅允许 SELECT / PRAGMA 查询（调试工具不做写操作）"
+            return
+        }
+        runDbQuery(trimmed, null)
+    }
+
+    private fun runDbQuery(sql: String, tableName: String?) {
+        viewModelScope.launch {
+            val db = dbHandle ?: run {
+                _dbError.value = "请先下载数据库"
+                return@launch
+            }
+            _dbBusy.value = true
+            _dbError.value = null
+            try {
+                db.rawQuery(sql, null).use { cur ->
+                    val columns = (0 until cur.columnCount).map { cur.getColumnName(it) }
+                    val rows = mutableListOf<List<String>>()
+                    while (cur.moveToNext() && rows.size < 200) {
+                        rows.add((0 until cur.columnCount).map { i ->
+                            cur.getString(i) ?: "NULL"
+                        })
+                    }
+                    _dbRows.value = DbResult(columns, rows)
+                    _dbSelectedTable.value = tableName
+                }
+            } catch (e: Exception) {
+                _dbError.value = "查询失败: ${e.message}"
+            } finally {
+                _dbBusy.value = false
+            }
+        }
+    }
+
+    override fun onCleared() {
+        runCatching { dbHandle?.close() }
+        discovery.stop()
+        super.onCleared()
+    }
 
     fun connectMqtt() {
         viewModelScope.launch {
             mqtt.connect(ip, mqttPort, null, null)
         }
-    }
-
-    override fun onCleared() {
-        discovery.stop()
-        super.onCleared()
     }
 
     class Factory(private val ip: String, private val type: GwType) : ViewModelProvider.Factory {

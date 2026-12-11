@@ -4,6 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -62,9 +63,9 @@ fun GatewayDetailScreen(
 
     val tabs = remember(type) {
         when (type) {
-            GwType.ZIGBEE -> listOf("终端", "IPK 管理", "日志", "Web", "MQTT")
-            GwType.PLC -> listOf("终端", "日志", "MQTT")
-            GwType.GENERIC -> listOf("终端", "MQTT")
+            GwType.ZIGBEE -> listOf("终端", "IPK 管理", "日志", "Web", "数据库", "MQTT")
+            GwType.PLC -> listOf("终端", "日志", "数据库", "MQTT")
+            GwType.GENERIC -> listOf("终端", "数据库", "MQTT")
         }
     }
     var tab by rememberSaveable { mutableStateOf(0) }
@@ -98,6 +99,7 @@ fun GatewayDetailScreen(
             "IPK 管理" -> IpkTab(vm)
             "日志" -> LogTab(vm)
             "Web" -> WebTab(vm)
+            "数据库" -> DatabaseTab(vm)
             "MQTT" -> MqttTab(vm)
         }
     }
@@ -544,6 +546,129 @@ private fun InfoLine(label: String, value: String) {
             style = MaterialTheme.typography.bodySmall,
             fontFamily = FontFamily.Monospace,
         )
+    }
+}
+
+// ---------------- 数据库 ----------------
+
+@Composable
+private fun DatabaseTab(vm: GatewayDetailViewModel) {
+    val files by vm.dbFiles.collectAsState()
+    val openFile by vm.dbOpenFile.collectAsState()
+    val tables by vm.dbTables.collectAsState()
+    val selectedTable by vm.dbSelectedTable.collectAsState()
+    val rows by vm.dbRows.collectAsState()
+    val busy by vm.dbBusy.collectAsState()
+    val error by vm.dbError.collectAsState()
+    var sqlInput by rememberSaveable { mutableStateOf("") }
+
+    androidx.compose.runtime.LaunchedEffect(Unit) { vm.listDbFiles() }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text("网关 /root 下的 SQLite 数据库", style = MaterialTheme.typography.titleSmall)
+
+        if (files.isEmpty()) {
+            Text("（未发现数据库文件，点重试）", style = MaterialTheme.typography.labelSmall)
+            OutlinedButton(onClick = { vm.listDbFiles() }, enabled = !busy) { Text("重试") }
+        }
+        files.forEach { f ->
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(enabled = !busy) { vm.openDb(f.path) },
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp).fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column {
+                        Text(
+                            f.path.substringAfterLast('/'),
+                            style = MaterialTheme.typography.bodySmall,
+                            fontFamily = FontFamily.Monospace,
+                        )
+                        Text(
+                            "${f.mtime}  ${f.sizeKb}KB",
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    }
+                    Text(
+                        if (openFile == f.path) "已打开" else "点击下载打开",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (openFile == f.path) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.outline,
+                    )
+                }
+            }
+        }
+
+        error?.let {
+            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        }
+
+        if (openFile != null && tables.isNotEmpty()) {
+            Text("表（点击浏览前 200 行）", style = MaterialTheme.typography.titleSmall)
+            tables.forEach { t ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { vm.browseTable(t.name) }
+                        .padding(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        (if (selectedTable == t.name) "▸ " else "") + t.name,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                    Text("${t.rowCount} 行", style = MaterialTheme.typography.labelSmall)
+                }
+            }
+
+            OutlinedTextField(
+                value = sqlInput,
+                onValueChange = { sqlInput = it },
+                label = { Text("自定义查询（仅 SELECT / PRAGMA）") },
+                modifier = Modifier.fillMaxWidth(),
+                textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+            )
+            Button(
+                onClick = { vm.runUserQuery(sqlInput) },
+                enabled = !busy && sqlInput.isNotBlank(),
+            ) { Text("执行查询") }
+
+            rows?.let { r ->
+                Text(
+                    "结果 ${r.rows.size} 行 × ${r.columns.size} 列" +
+                        (selectedTable?.let { " — $it" } ?: ""),
+                    style = MaterialTheme.typography.labelSmall,
+                )
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            r.columns.joinToString(" | "),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        r.rows.forEach { row ->
+                            Text(
+                                row.joinToString(" | ") { it.take(40) },
+                                style = MaterialTheme.typography.labelSmall,
+                                fontFamily = FontFamily.Monospace,
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
