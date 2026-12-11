@@ -115,6 +115,27 @@ class SettingsRepository(private val context: Context) {
         }
     }
 
+    // ---------- gateway MQTT config backup (redirect / restore) ----------
+
+    fun gwMqttBackup(ip: String): Flow<Map<String, String>> =
+        context.dataStore.data.map { prefs ->
+            val raw = prefs[Keys.deviceCredKey("gwmqttbak:$ip")] ?: return@map emptyMap()
+            runCatching {
+                val o = JSONObject(raw)
+                val m = mutableMapOf<String, String>()
+                o.keys().forEach { k -> m[k] = o.optString(k) }
+                m
+            }.getOrDefault(emptyMap())
+        }
+
+    suspend fun saveGwMqttBackup(ip: String, config: Map<String, String>) {
+        context.dataStore.edit { prefs ->
+            val o = JSONObject()
+            config.forEach { (k, v) -> o.put(k, v) }
+            prefs[Keys.deviceCredKey("gwmqttbak:$ip")] = o.toString()
+        }
+    }
+
     private suspend fun prepend(key: Preferences.Key<String>, entry: HostEntry) {
         context.dataStore.edit { prefs ->
             val rest = readHistory(prefs, key).filterNot {

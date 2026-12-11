@@ -708,6 +708,83 @@ private fun DatabaseTab(vm: GatewayDetailViewModel) {
     }
 }
 
+// ---------------- 网关 MQTT 重定向 ----------------
+
+@Composable
+private fun MqttRedirectCard(vm: GatewayDetailViewModel) {
+    val busy by vm.mqttRedirectBusy.collectAsState()
+    val stateMsg by vm.mqttRedirectState.collectAsState()
+    val backupExists by vm.mqttBackupExists.collectAsState()
+    val currentHost by vm.mqttCurrentHost.collectAsState()
+    var showConfirm by rememberSaveable { mutableStateOf(false) }
+
+    androidx.compose.runtime.LaunchedEffect(Unit) { vm.checkMqttRedirectState() }
+
+    val redirected = currentHost != null && currentHost != "mqtt.ikingcity.com"
+
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("网关 MQTT 重定向", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    when {
+                        currentHost == null -> "?"
+                        redirected -> "已重定向 → $currentHost"
+                        else -> "云端模式"
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (redirected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                )
+            }
+            Text(
+                "一键把网关插件的 MQTT 连接改到本 App 内嵌的 MQTT 服务端（手机 IP:1883），" +
+                    "网关消息即可在本 App「MQTT 服务端」页查看；" +
+                    "业务 topic：rexense/zhiju_gateway_rg002/00301BBA02DB/{command/ack,command/down,message/up,ota/ack}",
+                style = MaterialTheme.typography.labelSmall,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { showConfirm = true }, enabled = !busy) {
+                    Text(if (busy) "处理中..." else "一键配置到 App MQTT")
+                }
+                OutlinedButton(
+                    onClick = { vm.restoreMqttConfig() },
+                    enabled = !busy && backupExists,
+                ) { Text("恢复 MQTT 连接信息") }
+            }
+            if (!backupExists) {
+                Text("（尚无备份，恢复按钮在首次一键配置后可用）", style = MaterialTheme.typography.labelSmall)
+            }
+            stateMsg?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary)
+            }
+        }
+    }
+
+    if (showConfirm) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showConfirm = false },
+            title = { Text("确认重定向网关 MQTT？") },
+            text = {
+                Text("将修改网关数据库的插件 MQTT 配置并重启 zigbee_bridge（网关服务短暂中断，" +
+                    "云端 MQTT 连接状态被重置）。原配置会自动备份，可随时恢复。")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showConfirm = false
+                    vm.redirectMqttToApp()
+                }) { Text("确定重定向") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showConfirm = false }) { Text("取消") }
+            },
+        )
+    }
+}
+
 // ---------------- 配网 ----------------
 
 @Composable
@@ -759,6 +836,11 @@ private fun PairingTab(vm: GatewayDetailViewModel) {
                     Button(onClick = { vm.startPairingHttp() }) { Text("通过 8080 HTTP 配网") }
                 }
             }
+        }
+
+        // 网关 MQTT 重定向（仅 zigbee 中枢网关）
+        if (vm.type == com.atlantz.debugassist.net.scan.GwType.ZIGBEE) {
+            MqttRedirectCard(vm)
         }
 
         if (logs.isNotEmpty()) {
