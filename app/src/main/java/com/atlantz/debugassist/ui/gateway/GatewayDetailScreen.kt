@@ -454,7 +454,7 @@ private fun WebTab(vm: GatewayDetailViewModel) {
                             fontFamily = FontFamily.Monospace,
                         )
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            InfoLine("厂商", "智居")
+                            InfoLine("厂商", "REXENSE")
                         }
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             InfoLine("版本号", meta?.version?.ifBlank { null } ?: "—")

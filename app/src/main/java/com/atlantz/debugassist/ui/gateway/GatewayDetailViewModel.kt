@@ -138,14 +138,12 @@ class GatewayDetailViewModel(
     }
 
     private fun formatDbTime(raw: Long): String {
-        // BindInfo uses unix seconds; BaseInfo may use a device-relative base.
-        // Values in a plausible unix-second range get formatted, others shown raw.
-        return if (raw in 1_000_000_000..4_000_000_000) {
-            java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US)
-                .format(java.util.Date(raw * 1000))
-        } else {
-            raw.toString()
-        }
+        // BaseInfo.CreateTime counts seconds from a gateway-fixed base.
+        // Calibrated on-site against the management web UI: base = 946643971
+        // renders the newest device (RH-2GW32-ZH18) as 2026/12/11 09:14 local.
+        val base = 946643971L
+        return java.text.SimpleDateFormat("yyyy/MM/dd HH:mm", java.util.Locale.US)
+            .format(java.util.Date((raw + base) * 1000))
     }
 
     // Child-device logs (POST /log/list)
