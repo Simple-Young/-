@@ -454,10 +454,13 @@ private fun WebTab(vm: GatewayDetailViewModel) {
                             fontFamily = FontFamily.Monospace,
                         )
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            InfoLine("厂商", "REXENSE")
+                            InfoLine("厂商", meta?.vendor?.ifBlank { null } ?: "—")
                         }
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             InfoLine("版本号", meta?.version?.ifBlank { null } ?: "—")
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            InfoLine("DateCode", meta?.dateCode?.ifBlank { null } ?: "—")
                         }
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             InfoLine("模组 ID", meta?.modelId?.ifBlank { null } ?: "—")

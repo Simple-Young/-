@@ -94,19 +94,24 @@ class GatewayDetailViewModel(
         }
     }
 
-    /** deviceName -> db metadata (version / createTime / modelId) from BaseInfo. */
+    /** deviceName -> db metadata merged from gateway.db + database_rexsdk. */
     data class DeviceDbMeta(
-        val version: String,
-        val createTime: String,
-        val modelId: String,
+        val version: String,   // SWBuildId from database_rexsdk.SDKExtend
+        val createTime: String, // BaseInfo.CreateTime (calibrated)
+        val modelId: String,   // BaseInfo.ModelId
+        val vendor: String,    // SDKBase.ManufacturerName
+        val dateCode: String,  // SDKExtend.DateCode
     )
 
     private val _deviceMeta = MutableStateFlow<Map<String, DeviceDbMeta>>(emptyMap())
     val deviceMeta: StateFlow<Map<String, DeviceDbMeta>> = _deviceMeta
 
     /**
-     * Download gateway.db and read BaseInfo to fill fields the HTTP API
-     * doesn't provide (version, add time, module id).
+     * Download gateway.db + database_rexsdk and merge per-device metadata the
+     * HTTP API doesn't provide:
+     *  - gateway.db.BaseInfo: add time (CreateTime), ModelId
+     *  - database_rexsdk.SDKBase: ManufacturerName (vendor)
+     *  - database_rexsdk.SDKExtend: SWBuildId (version), DateCode
      */
     private suspend fun enrichDevicesFromDb() {
         runCatching {
@@ -116,23 +121,55 @@ class GatewayDetailViewModel(
             val db = android.database.sqlite.SQLiteDatabase.openDatabase(
                 local.path, null, android.database.sqlite.SQLiteDatabase.OPEN_READONLY
             )
-            val map = mutableMapOf<String, DeviceDbMeta>()
+            data class BaseRow(val version: String, val createTime: String, val modelId: String)
+            val baseRows = mutableMapOf<String, BaseRow>()
             db.rawQuery(
                 "SELECT MACAddress, Version, CreateTime, ModelId FROM BaseInfo", null
             ).use { cur ->
                 while (cur.moveToNext()) {
                     val mac = cur.getString(0) ?: continue
-                    val version = cur.getString(1) ?: ""
-                    val rawTime = cur.getLong(2)
-                    val modelId = cur.getString(3) ?: ""
-                    map[mac] = DeviceDbMeta(
-                        version = version,
-                        createTime = formatDbTime(rawTime),
-                        modelId = modelId,
+                    baseRows[mac] = BaseRow(
+                        version = cur.getString(1) ?: "",
+                        createTime = formatDbTime(cur.getLong(2)),
+                        modelId = cur.getString(3) ?: "",
                     )
                 }
             }
             db.close()
+
+            // vendor / SWBuildId / DateCode live in database_rexsdk
+            val rexsdk = File(ctx.cacheDir, "meta_database_rexsdk")
+            ssh.fetchFile("/root/database_rexsdk", rexsdk)
+            val sdk = android.database.sqlite.SQLiteDatabase.openDatabase(
+                rexsdk.path, null, android.database.sqlite.SQLiteDatabase.OPEN_READONLY
+            )
+            val vendors = mutableMapOf<String, String>()
+            sdk.rawQuery("SELECT MACAddr, ManufacturerName FROM SDKBase", null).use { cur ->
+                while (cur.moveToNext()) {
+                    cur.getString(0)?.let { vendors[it] = cur.getString(1) ?: "" }
+                }
+            }
+            val extends = mutableMapOf<String, Pair<String, String>>() // mac -> SWBuildId to DateCode
+            sdk.rawQuery("SELECT MACAddr, SWBuildId, DateCode FROM SDKExtend", null).use { cur ->
+                while (cur.moveToNext()) {
+                    cur.getString(0)?.let {
+                        extends[it] = (cur.getString(1) ?: "") to (cur.getString(2) ?: "")
+                    }
+                }
+            }
+            sdk.close()
+
+            val map = mutableMapOf<String, DeviceDbMeta>()
+            baseRows.forEach { (mac, base) ->
+                val (swBuild, dateCode) = extends[mac] ?: ("" to "")
+                map[mac] = DeviceDbMeta(
+                    version = swBuild.ifBlank { base.version },
+                    createTime = base.createTime,
+                    modelId = base.modelId,
+                    vendor = vendors[mac]?.ifBlank { "REXENSE" } ?: "REXENSE",
+                    dateCode = dateCode,
+                )
+            }
             _deviceMeta.value = map
         }
     }
