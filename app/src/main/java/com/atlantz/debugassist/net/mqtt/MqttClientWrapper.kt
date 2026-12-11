@@ -178,6 +178,29 @@ class MqttClientWrapper {
         })
     }
 
+    /** Publish without recording to the message list (control commands). */
+    fun publishRaw(topic: String, payload: String, qos: Int = 0) {
+        val c = client ?: return
+        val msg = MqttMessage(payload.toByteArray()).apply { this.qos = qos }
+        c.publish(topic, msg)
+    }
+
+    /** Connect if not already; suspend until connected (or timeout). */
+    suspend fun ensureConnected(host: String, port: Int): Boolean {
+        if (_state.value == MqttClientState.CONNECTED) return true
+        connect(host, port, null, null)
+        val deadline = System.currentTimeMillis() + 12_000
+        while (System.currentTimeMillis() < deadline) {
+            when (_state.value) {
+                MqttClientState.CONNECTED -> return true
+                MqttClientState.ERROR -> return false
+                else -> {}
+            }
+            kotlinx.coroutines.delay(300)
+        }
+        return _state.value == MqttClientState.CONNECTED
+    }
+
     fun disconnect() {
         val c = client ?: return
         runCatching { c.disconnect() }

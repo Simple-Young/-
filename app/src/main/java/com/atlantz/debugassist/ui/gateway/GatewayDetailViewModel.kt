@@ -536,6 +536,106 @@ class GatewayDetailViewModel(
         }
     }
 
+    // ---------------- 子设备配网 ----------------
+
+    data class PairingLog(val time: String, val message: String)
+
+    private val _pairingLogs = MutableStateFlow<List<PairingLog>>(emptyList())
+    val pairingLogs: StateFlow<List<PairingLog>> = _pairingLogs
+
+    private val _pairingMethod = MutableStateFlow("zigbee")
+    val pairingMethod: StateFlow<String> = _pairingMethod
+
+    private val _pairingSeconds = MutableStateFlow(60)
+    val pairingSeconds: StateFlow<Int> = _pairingSeconds
+
+    private var pairingMqttTopic: String? = null // auto-built from UDP heartbeat info
+
+    fun setPairingMethod(m: String) {
+        _pairingMethod.value = m
+    }
+
+    fun setPairingSeconds(s: Int) {
+        _pairingSeconds.value = s.coerceIn(10, 600)
+    }
+
+    fun setPairingMqttTopic(topic: String?) {
+        pairingMqttTopic = topic?.takeIf { it.isNotBlank() }
+    }
+
+    private fun pairLog(msg: String) {
+        val ts = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date())
+        val updated = _pairingLogs.value + PairingLog(ts, msg)
+        _pairingLogs.value = if (updated.size > 200) updated.takeLast(200) else updated
+    }
+
+    private fun pairingCode(): String =
+        if (_pairingMethod.value == "plc") "start_plc_join" else "start_zigbee_join"
+
+    private fun buildPairingJson(): String {
+        val info = _gwInfo.value
+        val model = info?.model ?: "zhiju.gateway.rg002"
+        val deviceId = info?.deviceId ?: info?.mac ?: ip
+        val ts = System.currentTimeMillis()
+        val body = org.json.JSONObject().apply {
+            put("version", "2.0")
+            put("flowDirection", "0")
+            put("controlType", "control.func")
+            put("messageType", "")
+            put("vendor", "rexense")
+            put("timestamp", ts.toString())
+            // Per protocol spec: sequence = timestamp * 1000
+            put("sequence", (ts * 1000).toString())
+            put(
+                "data",
+                org.json.JSONArray().put(
+                    org.json.JSONObject().apply {
+                        put("model", model)
+                        put("parentDeviceId", "")
+                        put("deviceId", deviceId)
+                        put("code", pairingCode())
+                        put("value", org.json.JSONObject().put("join_second", _pairingSeconds.value))
+                    }
+                )
+            )
+        }
+        return body.toString()
+    }
+
+    /** HTTP 8080 pairing: POST /gateway/permit/join {"time": seconds}. Verified working. */
+    fun startPairingHttp() {
+        viewModelScope.launch {
+            pairLog("HTTP 配网: ${pairingCode()} 开窗 ${_pairingSeconds.value}s ...")
+            try {
+                val client = api
+                val resp = client.postPermitJoin(_pairingSeconds.value)
+                pairLog("HTTP 响应: $resp")
+            } catch (e: Exception) {
+                pairLog("HTTP 配网失败: ${e.message}")
+            }
+        }
+    }
+
+    /** MQTT pairing: publish control.func join command to the gateway message topic. */
+    fun startPairingMqtt() {
+        viewModelScope.launch {
+            val payload = buildPairingJson()
+            val info = _gwInfo.value
+            val modelSnake = (info?.model ?: "zhiju.gateway.rg002").replace(".", "_")
+            val deviceId = info?.deviceId ?: ip
+            val topic = pairingMqttTopic ?: "rexense/$modelSnake/$deviceId/message/up"
+            pairLog("MQTT 配网: 发布 ${pairingCode()} 到 [$topic]")
+            pairLog("payload: ${payload.take(220)}")
+            val connected = mqtt.ensureConnected(ip, mqttPort())
+            if (connected) {
+                mqtt.publishRaw(topic, payload, qos = 0)
+                pairLog("已发布。组网窗口 ${_pairingSeconds.value}s，期间将子设备进入配对模式即可")
+            } else {
+                pairLog("MQTT 连接失败，无法下发")
+            }
+        }
+    }
+
     override fun onCleared() {
         runCatching { dbHandle?.close() }
         discovery.stop()

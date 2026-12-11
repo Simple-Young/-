@@ -161,6 +161,20 @@ class GatewayApiClient(private val host: String, private val httpPort: Int) {
     }
 
     /**
+     * Open the device-pairing window: POST /gateway/permit/join {"time": seconds}.
+     * Verified on rg002 firmware: returns {"code":200,"message":"Success"}.
+     */
+    suspend fun postPermitJoin(seconds: Int): String {
+        if (token == null) login()
+        val text = http(
+            "POST", "/gateway/permit/join",
+            """{"time":$seconds}"""
+        )
+        val json = runCatching { JSONObject(text) }.getOrNull()
+        return if (json != null) "code=${json.optInt("code")} ${json.optString("message")}" else text.take(120)
+    }
+
+    /**
      * Child-device logs via POST /log/list (no params; the gateway returns the
      * full buffer). Entries carry motion/battery/property reports per device.
      */

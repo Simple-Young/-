@@ -63,9 +63,9 @@ fun GatewayDetailScreen(
 
     val tabs = remember(type) {
         when (type) {
-            GwType.ZIGBEE -> listOf("终端", "IPK 管理", "日志", "Web", "数据库", "MQTT")
-            GwType.PLC -> listOf("终端", "日志", "数据库", "MQTT")
-            GwType.GENERIC -> listOf("终端", "数据库", "MQTT")
+            GwType.ZIGBEE -> listOf("终端", "IPK 管理", "日志", "Web", "数据库", "配网", "MQTT")
+            GwType.PLC -> listOf("终端", "日志", "数据库", "配网", "MQTT")
+            GwType.GENERIC -> listOf("终端", "数据库", "配网", "MQTT")
         }
     }
     var tab by rememberSaveable { mutableStateOf(0) }
@@ -100,6 +100,7 @@ fun GatewayDetailScreen(
             "日志" -> LogTab(vm)
             "Web" -> WebTab(vm)
             "数据库" -> DatabaseTab(vm)
+            "配网" -> PairingTab(vm)
             "MQTT" -> MqttTab(vm)
         }
     }
@@ -665,6 +666,98 @@ private fun DatabaseTab(vm: GatewayDetailViewModel) {
                                 fontFamily = FontFamily.Monospace,
                             )
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---------------- 配网 ----------------
+
+@Composable
+private fun PairingTab(vm: GatewayDetailViewModel) {
+    val method by vm.pairingMethod.collectAsState()
+    val seconds by vm.pairingSeconds.collectAsState()
+    val logs by vm.pairingLogs.collectAsState()
+    var secondsInput by rememberSaveable { mutableStateOf("60") }
+    var topicInput by rememberSaveable { mutableStateOf("") }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text("子设备配网", style = MaterialTheme.typography.titleMedium)
+        Text(
+            "开启网关组网窗口后，将子设备进入配对模式即可入网。",
+            style = MaterialTheme.typography.bodySmall,
+        )
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("组网方式", style = MaterialTheme.typography.titleSmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("zigbee" to "ZigBee", "bluetooth" to "蓝牙", "zwave" to "Z-Wave", "plc" to "PLC")
+                        .forEach { (code, label) ->
+                            androidx.compose.material3.FilterChip(
+                                selected = method == code,
+                                onClick = { vm.setPairingMethod(code) },
+                                label = { Text(label) },
+                            )
+                        }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = secondsInput,
+                        onValueChange = { v ->
+                            secondsInput = v.filter { it.isDigit() }
+                            v.toIntOrNull()?.let { vm.setPairingSeconds(it) }
+                        },
+                        label = { Text("组网时长(秒)") },
+                        modifier = Modifier.width(140.dp),
+                        singleLine = true,
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { vm.startPairingHttp() }) { Text("通过 8080 HTTP 配网") }
+                    Button(onClick = { vm.startPairingMqtt() }) { Text("通过 MQTT 下发") }
+                }
+            }
+        }
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("MQTT 高级（可选）", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "默认 topic 由 UDP 心跳自动构造：rexense/{model}/{deviceId}/message/up",
+                    style = MaterialTheme.typography.labelSmall,
+                )
+                OutlinedTextField(
+                    value = topicInput,
+                    onValueChange = {
+                        topicInput = it
+                        vm.setPairingMqttTopic(it.ifBlank { null })
+                    },
+                    label = { Text("自定义下发 topic（留空自动）") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                )
+            }
+        }
+
+        if (logs.isNotEmpty()) {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    logs.takeLast(12).forEach { l ->
+                        Text(
+                            "[${l.time}] ${l.message}",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace,
+                        )
                     }
                 }
             }
