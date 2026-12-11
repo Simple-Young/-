@@ -174,7 +174,8 @@ class GatewayDetailViewModel(
             try {
                 val remotePath = "/tmp/${localFile.name}"
                 ipkLog("上传 ${localFile.name} (${localFile.length() / 1024}KB) 到 $remotePath ...")
-                ssh.sftpPut(localFile, remotePath)
+                // Gateways run dropbear without SFTP; stream via exec stdin instead.
+                ssh.execWithStdin("cat > '$remotePath'", localFile.readBytes())
                 ipkLog("上传完成，执行 opkg install ...")
                 val out = ssh.execCmd("opkg install $remotePath").trim()
                 ipkLog(out.ifBlank { "opkg install 完成" })
@@ -221,6 +222,111 @@ class GatewayDetailViewModel(
                 _savedPath.value = f.absolutePath
             } catch (_: Exception) {
                 _savedPath.value = null
+            } finally {
+                _logSaving.value = false
+            }
+        }
+    }
+
+    // ---------------- rex logs (/var/log/rex*) ----------------
+
+    data class RexLogFile(val path: String, val sizeKb: Long, val mtime: String)
+
+    private val _rexFiles = MutableStateFlow<List<RexLogFile>>(emptyList())
+    val rexFiles: StateFlow<List<RexLogFile>> = _rexFiles
+
+    private val _selectedRex = MutableStateFlow("/var/log/rex_gw_zbridge.log")
+    val selectedRex: StateFlow<String> = _selectedRex
+
+    private val _logMode = MutableStateFlow(LogMode.REX)
+    val logMode: StateFlow<LogMode> = _logMode
+
+    enum class LogMode { REX, STARTUP }
+
+
+    fun setLogMode(mode: LogMode) {
+        _logMode.value = mode
+    }
+
+    /** List /var/log/rex* files (newest first). */
+    fun listRexLogs() {
+        viewModelScope.launch {
+            _busy.value = true
+            try {
+                val out = ssh.execCmd("ls -l --block-size=K /var/log/rex* 2>/dev/null || ls -l /var/log/rex*")
+                val files = out.lineSequence()
+                    .map { it.trim() }
+                    .filter { it.contains("rex") }
+                    .mapNotNull { line ->
+                        // busybox ls -l: -rw-r--r-- 1 root root 531138 Dec 11 13:39 file
+                        val parts = line.split(Regex("\\s+"))
+                        if (parts.size < 9) return@mapNotNull null
+                        val sizeKb = runCatching {
+                            parts[4].removeSuffix("K").toLong() / 1024 + 1
+                        }.getOrDefault(0)
+                        RexLogFile(parts[8], sizeKb, "${parts[5]} ${parts[6]} ${parts[7]}")
+                    }
+                    .sortedByDescending { it.path }
+                    .toList()
+                _rexFiles.value = files
+                if (files.isNotEmpty() && _selectedRex.value.isBlank()) {
+                    _selectedRex.value = files.first().path
+                }
+            } catch (e: Exception) {
+                ipkLog("列出 rex 日志失败: ${e.message}")
+            } finally {
+                _busy.value = false
+            }
+        }
+    }
+
+    fun selectRexFile(path: String) {
+        _selectedRex.value = path
+    }
+
+    /** Start tailing the selected rex log in the terminal area. */
+    fun tailRexLog() {
+        viewModelScope.launch {
+            if (type == GwType.PLC) telnet.send("tail -f ${_selectedRex.value}")
+            else ssh.send("tail -f ${_selectedRex.value}")
+        }
+    }
+
+    /** Download the selected rex log to the phone (exec cat; dropbear has no SFTP). */
+    fun downloadRexLog() {
+        viewModelScope.launch {
+            _logSaving.value = true
+            try {
+                val ctx = DebugAssistApp.get()
+                val dir = ctx.getExternalFilesDir("logs") ?: ctx.filesDir
+                val base = _selectedRex.value.substringAfterLast('/')
+                val ts = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).format(java.util.Date())
+                val f = File(dir, "${base}_$ts")
+                ssh.fetchFile(_selectedRex.value, f)
+                _savedPath.value = "已下载: ${f.absolutePath} (${f.length() / 1024}KB)"
+            } catch (e: Exception) {
+                _savedPath.value = "下载失败: ${e.message}"
+            } finally {
+                _logSaving.value = false
+            }
+        }
+    }
+
+    /**
+     * Restart the zigbee service to capture its most complete startup logs.
+     * WARNING: this resets the gateway's MQTT connection info — confirm first.
+     * After restart, tails the freshly written rex log.
+     */
+    fun restartZigbeeAndCaptureLog() {
+        viewModelScope.launch {
+            if (type != GwType.ZIGBEE) return@launch
+            _logSaving.value = true
+            try {
+                ssh.send("/etc/init.d/zigbee_bridge restart")
+                delay(3000)
+                ssh.send("tail -f /var/log/rex_gw_zbridge.log")
+            } catch (e: Exception) {
+                ipkLog("重启失败: ${e.message}")
             } finally {
                 _logSaving.value = false
             }

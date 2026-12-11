@@ -207,6 +207,54 @@ class SshSessionManager {
             remotePath
         }
 
+    /** Download a remote file via SFTP to a local path. Returns local path. */
+    suspend fun sftpGet(remotePath: String, localFile: java.io.File): String =
+        withContext(Dispatchers.IO) {
+            val c = client ?: throw IllegalStateException("SSH 未连接")
+            c.newSFTPClient().use { sftp ->
+                sftp.get(remotePath, localFile.path)
+            }
+            localFile.path
+        }
+
+    /**
+     * Stream raw bytes into a remote command's stdin (e.g. `cat > /tmp/x.ipk`).
+     * Works on dropbear-only devices that lack an SFTP subsystem.
+     */
+    suspend fun execWithStdin(command: String, data: ByteArray): String =
+        withContext(Dispatchers.IO) {
+            val c = client ?: throw IllegalStateException("SSH 未连接")
+            val s = c.startSession()
+            try {
+                val cmd = s.exec(command)
+                cmd.outputStream.use { it.write(data) } // close == EOF for remote reader
+                cmd.join()
+                val out = java.io.ByteArrayOutputStream()
+                cmd.inputStream.copyTo(out)
+                cmd.errorStream.copyTo(out)
+                out.toString("UTF-8")
+            } finally {
+                runCatching { s.close() }
+            }
+        }
+
+    /** Fetch a remote file's content over exec `cat` (no SFTP needed). */
+    suspend fun fetchFile(remotePath: String, localFile: java.io.File): String =
+        withContext(Dispatchers.IO) {
+            val c = client ?: throw IllegalStateException("SSH 未连接")
+            val s = c.startSession()
+            try {
+                val cmd = s.exec("cat '$remotePath'")
+                cmd.join()
+                val bytes = java.io.ByteArrayOutputStream()
+                cmd.inputStream.copyTo(bytes)
+                localFile.writeBytes(bytes.toByteArray())
+                localFile.path
+            } finally {
+                runCatching { s.close() }
+            }
+        }
+
     val isConnected: Boolean get() = running.get() && client != null
 
     private fun cleanup() {

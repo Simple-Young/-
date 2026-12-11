@@ -224,35 +224,77 @@ private fun fileNameOf(uri: Uri, context: android.content.Context): String {
 @Composable
 private fun LogTab(vm: GatewayDetailViewModel) {
     val lines by vm.terminalLines.collectAsState()
-    val source by vm.logSource.collectAsState()
     val saving by vm.logSaving.collectAsState()
     val savedPath by vm.savedPath.collectAsState()
-    var srcInput by rememberSaveable(source) { mutableStateOf(source) }
+    val mode by vm.logMode.collectAsState()
+    val rexFiles by vm.rexFiles.collectAsState()
+    val selectedRex by vm.selectedRex.collectAsState()
+    var showRestartConfirm by rememberSaveable { mutableStateOf(false) }
+
+    androidx.compose.runtime.LaunchedEffect(Unit) { vm.listRexLogs() }
 
     Column(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
-                    value = srcInput,
-                    onValueChange = {
-                        srcInput = it
-                        vm.setLogSource(it)
-                    },
-                    label = { Text("日志命令（可选 logread -f / dmesg -w / 自定义）") },
-                    modifier = Modifier.weight(1f),
-                    singleLine = true,
-                    textStyle = MaterialTheme.typography.bodySmall,
+            // Mode switch
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                androidx.compose.material3.FilterChip(
+                    selected = mode == GatewayDetailViewModel.LogMode.REX,
+                    onClick = { vm.setLogMode(GatewayDetailViewModel.LogMode.REX) },
+                    label = { Text("rex 运行日志") },
+                )
+                androidx.compose.material3.FilterChip(
+                    selected = mode == GatewayDetailViewModel.LogMode.STARTUP,
+                    onClick = { vm.setLogMode(GatewayDetailViewModel.LogMode.STARTUP) },
+                    label = { Text("启动日志") },
                 )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { vm.startLog() }) { Text("开始拉取") }
-                OutlinedButton(onClick = { vm.stopLog() }) { Text("停止") }
-                Button(onClick = { vm.saveLogs() }, enabled = !saving) {
-                    Text(if (saving) "保存中..." else "保存日志")
+
+            if (mode == GatewayDetailViewModel.LogMode.REX) {
+                // rex file picker
+                if (rexFiles.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        rexFiles.take(3).forEach { f ->
+                            androidx.compose.material3.FilterChip(
+                                selected = selectedRex == f.path,
+                                onClick = { vm.selectRexFile(f.path) },
+                                label = {
+                                    Text(
+                                        "${f.path.substringAfterLast('/')}\n${f.mtime} ${f.sizeKb}KB",
+                                        style = MaterialTheme.typography.labelSmall,
+                                    )
+                                },
+                            )
+                        }
+                    }
                 }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { vm.tailRexLog() }) { Text("实时查看") }
+                    OutlinedButton(onClick = { vm.stopLog() }) { Text("停止") }
+                    Button(onClick = { vm.downloadRexLog() }, enabled = !saving) {
+                        Text(if (saving) "下载中..." else "下载")
+                    }
+                }
+            } else {
+                // Startup logs: restart zigbee service — destructive confirmation
+                Text(
+                    "重启 zigbee 服务并捕获最全面的启动日志。\n注意：会重置网关的 MQTT 连接信息！",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+                Button(
+                    onClick = { showRestartConfirm = true },
+                    enabled = !saving,
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                    ),
+                ) { Text("重启服务并捕获启动日志") }
             }
+
             savedPath?.let {
-                Text("已保存: $it", style = MaterialTheme.typography.labelSmall)
+                Text(it, style = MaterialTheme.typography.labelSmall)
             }
         }
         TerminalView(
@@ -261,6 +303,23 @@ private fun LogTab(vm: GatewayDetailViewModel) {
             placeholder = "（日志输出区）",
             onSend = {},
             modifier = Modifier,
+        )
+    }
+
+    if (showRestartConfirm) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showRestartConfirm = false },
+            title = { Text("确认重启 zigbee 服务？") },
+            text = { Text("重启会中断网关当前的 MQTT 连接信息（需重新配置）。确定继续？") },
+            confirmButton = {
+                TextButton(onClick = {
+                    showRestartConfirm = false
+                    vm.restartZigbeeAndCaptureLog()
+                }) { Text("确定重启") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRestartConfirm = false }) { Text("取消") }
+            },
         )
     }
 }
