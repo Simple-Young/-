@@ -1,0 +1,149 @@
+package com.atlantz.debugassist.net.gateway
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+
+/** Flat overview model for the native gateway-info tab. */
+data class GatewayOverview(
+    val state: Int,
+    val productKey: String,
+    val mac: String,
+    val version: String,
+    val deviceTotal: Int,
+    val network: Map<String, String>,
+    val components: List<Component>,
+    val plugins: List<Plugin>,
+    val devices: List<Device>,
+) {
+    data class Component(val name: String, val version: String)
+    data class Plugin(val name: String, val version: String, val state: Int)
+    data class Device(
+        val displayName: String,
+        val deviceName: String,
+        val productKey: String,
+        val online: Boolean,
+    )
+}
+
+/**
+ * Client for the gateway's local management API (Libuhttpd + Vue SPA backend,
+ * base path /api/v1, token auth via the Authorization header).
+ */
+class GatewayApiClient(private val host: String, private val httpPort: Int) {
+
+    /** Management-web credentials (admin / 87654321 on stock gateways). */
+    var username: String = "admin"
+    var password: String = "87654321"
+
+    private var token: String? = null
+
+    private val baseUrl get() = "http://$host:$httpPort/api/v1"
+
+    private suspend fun http(method: String, path: String, body: String? = null): String =
+        withContext(Dispatchers.IO) {
+            val conn = URL("$baseUrl$path").openConnection() as HttpURLConnection
+            conn.requestMethod = method
+            conn.connectTimeout = 5000
+            conn.readTimeout = 15000
+            conn.setRequestProperty("Content-Type", "application/json;charset=UTF-8")
+            token?.let { conn.setRequestProperty("Authorization", it) }
+            if (body != null) {
+                conn.doOutput = true
+                conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val text = stream?.readBytes()?.toString(Charsets.UTF_8) ?: ""
+            conn.disconnect()
+            text
+        }
+
+    private fun ok(text: String): JSONObject? =
+        runCatching { JSONObject(text) }.getOrNull()?.takeIf { it.optInt("code", -1) == 200 }
+
+    /**
+     * Login and store the token. Credentials live here so callers can
+     * pre-configure them before the first fetchOverview().
+     */
+    suspend fun login(user: String? = null, pass: String? = null): String? {
+        user?.let { username = it }
+        pass?.let { password = it }
+        val text = http(
+            "POST", "/login",
+            """{"username":"$username","password":"$password"}"""
+        )
+        val json = runCatching { JSONObject(text) }.getOrNull() ?: return "响应解析失败"
+        if (json.optInt("code", -1) != 200) return json.optString("message", "登录失败")
+        token = json.optJSONObject("data")?.optString("token")
+        return if (token.isNullOrBlank()) "未返回 token" else null
+    }
+
+    suspend fun fetchOverview(): GatewayOverview {
+        if (token == null) login()
+
+        val basic = ok(http("GET", "/gateway/basic-info"))?.optJSONObject("data")
+
+        val components = runCatching {
+            val arr = JSONObject(http("GET", "/gateway/version")).optJSONArray("data")
+            (0 until arr.length()).mapNotNull { i ->
+                val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                GatewayOverview.Component(o.optString("name"), o.optString("version"))
+            }
+        }.getOrDefault(emptyList())
+
+        val network = ok(http("GET", "/gateway/network"))?.optJSONObject("data")?.let { n ->
+            buildMap {
+                put("PAN ID", n.optString("panId"))
+                put("信道", n.optString("channel"))
+                put("节点 ID", n.optString("nodeId"))
+                put("扩展 PAN ID", n.optString("extendedPanId"))
+                put("网络状态", n.optString("networkState"))
+            }.filterValues { it.isNotBlank() }
+        } ?: emptyMap()
+
+        val devices = runCatching {
+            val arr = JSONObject(http("GET", "/device/list")).optJSONArray("data") ?: JSONArray()
+            (0 until arr.length()).mapNotNull { i ->
+                val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                val alias = o.optString("alias")
+                val productName = o.optString("productName")
+                val deviceName = o.optString("deviceName")
+                GatewayOverview.Device(
+                    displayName = alias.ifBlank { productName.ifBlank { deviceName } },
+                    deviceName = deviceName,
+                    productKey = o.optString("productKey"),
+                    online = o.optInt("status", 0) == 1,
+                )
+            }
+        }.getOrDefault(emptyList())
+
+        val plugins = runCatching {
+            val arr = JSONObject(http("GET", "/gateway/plugin/list"))
+                .optJSONObject("data")?.optJSONArray("pluginList") ?: JSONArray()
+            (0 until arr.length()).mapNotNull { i ->
+                val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                GatewayOverview.Plugin(
+                    name = o.optString("name"),
+                    version = o.optString("version"),
+                    state = o.optInt("state", 0),
+                )
+            }
+        }.getOrDefault(emptyList())
+
+        return GatewayOverview(
+            state = basic?.optInt("state", 0) ?: 0,
+            productKey = basic?.optString("productKey") ?: "",
+            mac = basic?.optString("mac") ?: "",
+            version = basic?.optString("version") ?: "",
+            deviceTotal = devices.size,
+            network = network,
+            components = components,
+            plugins = plugins,
+            devices = devices,
+        )
+    }
+}

@@ -63,6 +63,36 @@ class GatewayDetailViewModel(
     private val _savedPath = MutableStateFlow<String?>(null)
     val savedPath: StateFlow<String?> = _savedPath
 
+    // ---------------- HTTP overview (native replacement for WebView) ----------------
+    // Gateway management web credentials differ from the SSH ones.
+    private val api = com.atlantz.debugassist.net.gateway.GatewayApiClient(ip, 8080).apply {
+        username = "admin"
+        password = "87654321"
+    }
+
+    private val _overview = MutableStateFlow<com.atlantz.debugassist.net.gateway.GatewayOverview?>(null)
+    val overview: StateFlow<com.atlantz.debugassist.net.gateway.GatewayOverview?> = _overview
+
+    private val _overviewError = MutableStateFlow<String?>(null)
+    val overviewError: StateFlow<String?> = _overviewError
+
+    private val _overviewLoading = MutableStateFlow(false)
+    val overviewLoading: StateFlow<Boolean> = _overviewLoading
+
+    fun fetchOverview() {
+        viewModelScope.launch {
+            _overviewLoading.value = true
+            _overviewError.value = null
+            try {
+                _overview.value = api.fetchOverview()
+            } catch (e: Exception) {
+                _overviewError.value = "获取失败: ${e.message}（确认网关 Web 服务在 :8080）"
+            } finally {
+                _overviewLoading.value = false
+            }
+        }
+    }
+
     private var mqttPort = 1883
     private var httpPort = 8080
 

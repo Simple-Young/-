@@ -324,39 +324,146 @@ private fun LogTab(vm: GatewayDetailViewModel) {
     }
 }
 
-// ---------------- Web ----------------
+// ---------------- 网关概览（原生 HTTP API，替代 WebView） ----------------
 
 @Composable
 private fun WebTab(vm: GatewayDetailViewModel) {
-    val url = "http://${vm.ip}:${vm.httpPort()}"
-    val context = LocalContext.current
+    val overview by vm.overview.collectAsState()
+    val error by vm.overviewError.collectAsState()
+    val loading by vm.overviewLoading.collectAsState()
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier.padding(8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(url, style = MaterialTheme.typography.labelMedium, fontFamily = FontFamily.Monospace)
-            OutlinedButton(onClick = {
-                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-            }) { Text("系统浏览器") }
+    androidx.compose.runtime.LaunchedEffect(Unit) { vm.fetchOverview() }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "http://${vm.ip}:${vm.httpPort()}",
+                style = MaterialTheme.typography.labelMedium,
+                fontFamily = FontFamily.Monospace,
+            )
+            OutlinedButton(onClick = { vm.fetchOverview() }, enabled = !loading) {
+                Text(if (loading) "加载中..." else "刷新")
+            }
         }
-        Text(
-            "登录账号 admin / 87654321（在网关登录页输入）",
-            style = MaterialTheme.typography.labelSmall,
-            modifier = Modifier.padding(horizontal = 8.dp),
-        )
-        AndroidView(
-            factory = { ctx ->
-                WebView(ctx).apply {
-                    settings.javaScriptEnabled = true
-                    settings.domStorageEnabled = true
-                    webViewClient = WebViewClient()
-                    loadUrl(url)
+
+        error?.let {
+            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        }
+
+        overview?.let { o ->
+            // 基本信息卡
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                        Text("网关信息", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            if (o.state == 2) "在线" else "state:${o.state}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (o.state == 2) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                        )
+                    }
+                    InfoLine("型号", o.productKey)
+                    InfoLine("MAC", o.mac)
+                    InfoLine("固件版本", o.version)
+                    InfoLine("设备总数", "${o.deviceTotal}（在线 ${o.devices.count { it.online }}）")
                 }
-            },
-            modifier = Modifier.fillMaxSize(),
+            }
+
+            // Zigbee 网络信息卡
+            if (o.network.isNotEmpty()) {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("Zigbee 网络", style = MaterialTheme.typography.titleSmall)
+                        o.network.forEach { (k, v) -> InfoLine(k, v) }
+                    }
+                }
+            }
+
+            // 组件版本卡
+            if (o.components.isNotEmpty()) {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("组件版本", style = MaterialTheme.typography.titleSmall)
+                        o.components.forEach { c ->
+                            InfoLine(c.name, c.version)
+                        }
+                    }
+                }
+            }
+
+            // 插件卡
+            if (o.plugins.isNotEmpty()) {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("插件", style = MaterialTheme.typography.titleSmall)
+                        o.plugins.forEach { p ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text("${p.name} ${p.version}", style = MaterialTheme.typography.bodySmall)
+                                Text(
+                                    if (p.state == 1) "运行中" else "state:${p.state}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (p.state == 1) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 设备列表卡
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                        Text("子设备 (${o.deviceTotal})", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            "在线 ${o.devices.count { it.online }} / 离线 ${o.devices.count { !it.online }}",
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    }
+                    o.devices.forEach { d ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(d.displayName, style = MaterialTheme.typography.bodySmall)
+                                Text(
+                                    "${d.deviceName}  ${d.productKey}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontFamily = FontFamily.Monospace,
+                                )
+                            }
+                            Text(
+                                if (d.online) "在线" else "离线",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (d.online) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun InfoLine(label: String, value: String) {
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(label, style = MaterialTheme.typography.bodySmall)
+        Text(
+            value,
+            style = MaterialTheme.typography.bodySmall,
+            fontFamily = FontFamily.Monospace,
         )
     }
 }
