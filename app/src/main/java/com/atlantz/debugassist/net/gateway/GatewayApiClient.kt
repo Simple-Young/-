@@ -118,6 +118,10 @@ class GatewayApiClient(private val host: String, private val httpPort: Int) {
             val arr = JSONObject(http("GET", "/device/list")).optJSONArray("data") ?: JSONArray()
             (0 until arr.length()).mapNotNull { i ->
                 val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                val status = o.optInt("status", -1)
+                // Gateway web UI semantics (verified from its JS):
+                // status 0 = 在线, 1 = 离线, >=2 = unrecognized (filtered out).
+                if (status < 0 || status >= 2) return@mapNotNull null
                 val alias = o.optString("alias")
                 val productName = o.optString("productName")
                 val deviceName = o.optString("deviceName")
@@ -125,7 +129,7 @@ class GatewayApiClient(private val host: String, private val httpPort: Int) {
                     displayName = alias.ifBlank { productName.ifBlank { deviceName } },
                     deviceName = deviceName,
                     productKey = o.optString("productKey"),
-                    online = o.optInt("status", 0) == 1,
+                    online = status == 0,
                 )
             }
         }.getOrDefault(emptyList())
