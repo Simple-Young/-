@@ -240,26 +240,45 @@ class GatewayDetailViewModel(
             ssh.fetchFile(remotePath, localFile)
             return
         }
-        // PLC telnetd 单会话：先停掉实时日志流
+        // PLC：TFTP 推送方案——App 起临时 TFTP 服务器（独立端口 1068，避开
+        // 文件服务的 1069），网关用 busybox tftp 把文件推过来（二进制安全、
+        // 单条命令快速返回，不占 telnet 会话）。
         stopPlcLogStream()
-        val cred = settings.deviceCred(ip).first()
-            ?: SettingsRepository.DeviceCred(ip, defaultUser(), defaultPassword())
-        val out = com.atlantz.debugassist.net.telnet.TelnetSessionManager.oneShotExec(
-            ip, telnetPort(), cred.user, cred.password, "base64 $remotePath",
-            outputWaitMs = 15000,
-        ) ?: throw IllegalStateException("Telnet 下载失败")
-        // oneShotExec 失败时可能返回空/登录提示，提取 base64 主体
-        val clean = out.lineSequence()
-            .joinToString("") { line ->
-                line.filter { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it == '+' || it == '/' || it == '=' }
+        val phoneIp = com.atlantz.debugassist.util.NetUtil.localIpv4Addresses().firstOrNull()
+            ?: throw IllegalStateException("手机无局域网 IP")
+        val ctx = DebugAssistApp.get()
+        val recvDir = File(ctx.cacheDir, "tftp_recv").apply { mkdirs() }
+        // 清理旧接收文件
+        recvDir.listFiles()?.forEach { it.delete() }
+
+        val tftpPort = 1068
+        val server = com.atlantz.debugassist.net.tftp.SimpleTftpServer(recvDir, tftpPort)
+        if (!server.start()) throw IllegalStateException("临时 TFTP 服务器启动失败")
+        try {
+            val fileName = remotePath.substringAfterLast('/')
+            val cred = settings.deviceCred(ip).first()
+                ?: SettingsRepository.DeviceCred(ip, defaultUser(), defaultPassword())
+            val cmd = "tftp -p -l $remotePath $phoneIp $tftpPort"
+            val cred2 = cred // telnet 命令（fire-and-forget，tftp 自己完成传输）
+            com.atlantz.debugassist.net.telnet.TelnetSessionManager.oneShotExec(
+                ip, telnetPort(), cred.user, cred.password, cmd,
+                outputWaitMs = 2000,
+            )
+
+            // 等待文件到达（最多 20 秒）
+            val expected = File(recvDir, fileName)
+            val deadline = System.currentTimeMillis() + 20_000
+            while (System.currentTimeMillis() < deadline) {
+                if (expected.exists() && expected.length() > 0) break
+                delay(500)
             }
-        val bytes = java.util.Base64.getDecoder().decode(
-            clean + "=".repeat((4 - clean.length % 4) % 4)
-        )
-        if (bytes.size < 100 || !String(bytes, 0, 15, Charsets.US_ASCII).startsWith("SQLite format 3")) {
-            throw IllegalStateException("下载内容异常（${bytes.size}B）")
+            if (!expected.exists() || expected.length() == 0L) {
+                throw IllegalStateException("网关未推送文件（检查网关 tftp 命令与网络）")
+            }
+            expected.copyTo(localFile, overwrite = true)
+        } finally {
+            server.stop()
         }
-        localFile.writeBytes(bytes)
     }
 
     /**
