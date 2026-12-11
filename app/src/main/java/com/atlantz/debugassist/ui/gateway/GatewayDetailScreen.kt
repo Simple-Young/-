@@ -58,8 +58,7 @@ fun GatewayDetailScreen(
         factory = GatewayDetailViewModel.Factory(ip, type),
     )
 
-    // Connect the terminal on first entry (one-tap).
-    androidx.compose.runtime.LaunchedEffect(Unit) { vm.connectTerminal() }
+    // 终端不自动连接，由用户在终端页点击「连接」触发。
 
     val tabs = remember(type) {
         when (type) {
@@ -112,17 +111,52 @@ fun GatewayDetailScreen(
 private fun TerminalTab(vm: GatewayDetailViewModel) {
     val lines by vm.terminalLines.collectAsState()
     val connState by vm.terminalState.collectAsState()
+    val connecting = connState == SshState.CONNECTING || connState == TelnetState.CONNECTING
     val connected = connState == SshState.CONNECTED || connState == TelnetState.CONNECTED
+    var showRebootConfirm by rememberSaveable { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        Row(modifier = Modifier.padding(horizontal = 8.dp)) {
-            OutlinedButton(onClick = { vm.connectTerminal() }) { Text("重连") }
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinedButton(onClick = { vm.connectTerminal() }, enabled = !connecting && !connected) {
+                Text(
+                    when {
+                        connecting -> "连接中..."
+                        connected -> "已连接"
+                        else -> "连接"
+                    }
+                )
+            }
+            // 快捷命令：重启网关（OpenWrt reboot）
+            OutlinedButton(
+                onClick = { showRebootConfirm = true },
+                enabled = connected,
+            ) { Text("重启网关") }
         }
         TerminalView(
             lines = lines,
             inputEnabled = connected,
-            placeholder = if (connected) "输入命令..." else "未连接",
+            placeholder = if (connected) "输入命令..." else "未连接（点上方「连接」）",
             onSend = { vm.sendCommand(it) },
+        )
+    }
+
+    if (showRebootConfirm) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showRebootConfirm = false },
+            title = { Text("确认重启网关？") },
+            text = { Text("将执行 reboot 重启网关设备，SSH/Telnet 连接会断开，需等待约 1 分钟后重新连接。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    showRebootConfirm = false
+                    vm.sendCommand("reboot")
+                }) { Text("确定重启", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRebootConfirm = false }) { Text("取消") }
+            },
         )
     }
 }
