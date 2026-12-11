@@ -688,6 +688,116 @@ class GatewayDetailViewModel(
     private fun pairingCode(): String =
         if (_pairingMethod.value == "plc") "start_plc_join" else "start_zigbee_join"
 
+    // ---------------- MQTT 组网（本地 broker 下发 + 上报监听） ----------------
+
+    data class JoinedDevice(
+        val deviceId: String,
+        val model: String,
+        val code: String,
+        val time: String,
+    )
+
+    private val pairingClient = com.atlantz.debugassist.net.mqtt.MqttClientWrapper()
+
+    private val _pairingWindowUntil = MutableStateFlow(0L)
+    val pairingWindowUntil: StateFlow<Long> = _pairingWindowUntil
+
+    private val _joinDevices = MutableStateFlow<List<JoinedDevice>>(emptyList())
+    val joinDevices: StateFlow<List<JoinedDevice>> = _joinDevices
+
+    private val _pairingUpLog = MutableStateFlow<List<Pair<String, String>>>(emptyList())
+    val pairingUpLog: StateFlow<List<Pair<String, String>>> = _pairingUpLog
+
+    private var pairingCollector: Job? = null
+
+    /**
+     * 通过 App 本地 MQTT 服务端下发组网命令：
+     * 命令发往网关订阅的 command/down，随后监听 message/up / command/ack
+     * 的上报，解析出组网成功的新设备（deviceId 不在当前子设备列表中的）。
+     */
+    fun startPairingViaLocalMqtt() {
+        viewModelScope.launch {
+            // 1. App broker 必须在跑（网关已重定向到它）
+            val broker = com.atlantz.debugassist.service.ServerRegistry.broker
+            if (broker.state.value != com.atlantz.debugassist.net.broker.BrokerState.RUNNING) {
+                if (!broker.start(1883)) {
+                    pairLog("本地 MQTT 服务端启动失败（端口占用？）")
+                    return@launch
+                }
+                com.atlantz.debugassist.service.DebugServerService.start(DebugAssistApp.get())
+            }
+
+            // 2. 网关标识（UDP 心跳优先）
+            val info = _gwInfo.value ?: discovery.waitFor(ip, 4000).also { it?.let { i -> _gwInfo.value = i } }
+            val modelSnake = (info?.model ?: "zhiju.gateway.rg002").replace(".", "_")
+            val gwId = info?.deviceId ?: info?.mac ?: ip
+            val base = "rexense/$modelSnake/$gwId"
+            val downTopic = "$base/command/down"
+            val upTopic = "$base/message/up"
+            val ackTopic = "$base/command/ack"
+            pairLog("MQTT 组网: ${pairingCode()} ${_pairingSeconds.value}s → [$downTopic]")
+
+            // 3. 连接本地 broker 并订阅上报
+            val connected = pairingClient.ensureConnected("127.0.0.1", 1883)
+            if (!connected) {
+                pairLog("连接本地 MQTT 服务端失败")
+                return@launch
+            }
+            pairingClient.subscribe(upTopic, 0)
+            pairingClient.subscribe(ackTopic, 0)
+
+            // 4. 收集窗口期内的上报消息，解析新入网设备
+            val knownDevices = _overview.value?.devices?.map { it.deviceName }?.toSet() ?: emptySet()
+            val windowEnd = System.currentTimeMillis() + _pairingSeconds.value * 1000L
+            _pairingWindowUntil.value = windowEnd
+            _joinDevices.value = emptyList()
+            _pairingUpLog.value = emptyList()
+            pairingCollector?.cancel()
+            pairingCollector = launch {
+                pairingClient.messages.collect { list ->
+                    if (System.currentTimeMillis() > windowEnd + 2000) return@collect
+                    // StateFlow emits the whole list; process only new tail entries
+                    val fresh = list.takeLast(5)
+                    _pairingUpLog.value =
+                        (_pairingUpLog.value + fresh.map { it.topic to it.payload }).takeLast(30)
+                    runCatching {
+                        for (m in fresh) {
+                            val root = org.json.JSONObject(m.payload)
+                            val data = root.optJSONArray("data") ?: continue
+                            for (i in 0 until data.length()) {
+                                val item = data.optJSONObject(i) ?: continue
+                                val devId = item.optString("deviceId")
+                                val model = item.optString("model")
+                                val code = item.optString("code")
+                                if (devId.isBlank()) continue
+                                // 网关自身的消息不算入网设备
+                                if (devId == gwId) continue
+                                val ts = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US)
+                                    .format(java.util.Date())
+                                if (!knownDevices.contains(devId) &&
+                                    _joinDevices.value.none { it.deviceId == devId }
+                                ) {
+                                    _joinDevices.value =
+                                        _joinDevices.value + JoinedDevice(devId, model, code, ts)
+                                    pairLog("新设备入网: $devId ($model)")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 5. 发布组网命令
+            val payload = buildPairingJson()
+            pairingClient.publishRaw(downTopic, payload, qos = 0)
+            pairLog("组网命令已发布，窗口 ${_pairingSeconds.value}s")
+
+            // 6. 窗口结束自动收尾（保留日志）
+            delay(_pairingSeconds.value * 1000L)
+            pairLog("组网窗口结束，共收到入网设备 ${_joinDevices.value.size} 个")
+        }
+    }
+
     private fun buildPairingJson(): String {
         val info = _gwInfo.value
         val model = info?.model ?: "zhiju.gateway.rg002"

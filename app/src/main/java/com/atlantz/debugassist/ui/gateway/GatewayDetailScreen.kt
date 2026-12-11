@@ -708,6 +708,77 @@ private fun DatabaseTab(vm: GatewayDetailViewModel) {
     }
 }
 
+// ---------------- MQTT 组网 ----------------
+
+@Composable
+private fun MqttPairingCard(vm: GatewayDetailViewModel) {
+    val windowUntil by vm.pairingWindowUntil.collectAsState()
+    val joinDevices by vm.joinDevices.collectAsState()
+    val upLog by vm.pairingUpLog.collectAsState()
+
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("MQTT 组网（本地服务端下发）", style = MaterialTheme.typography.titleSmall)
+                val now = remember { System.currentTimeMillis() }
+                if (windowUntil > now) {
+                    Text(
+                        "窗口开启中",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+            Text(
+                "通过本 App 的 MQTT 服务端向网关下发组网命令（command/down），" +
+                    "并监听网关上报（message/up）展示新入网设备。需网关已重定向到 App MQTT。",
+                style = MaterialTheme.typography.labelSmall,
+            )
+            Button(onClick = { vm.startPairingViaLocalMqtt() }) { Text("发送 MQTT 组网命令") }
+
+            if (joinDevices.isNotEmpty()) {
+                Text("组网成功设备 (${joinDevices.size})", style = MaterialTheme.typography.titleSmall)
+                joinDevices.forEach { d ->
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier.padding(8.dp).fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column {
+                                Text(
+                                    d.deviceId,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontFamily = FontFamily.Monospace,
+                                )
+                                Text(
+                                    "${d.model}  ${d.code}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                )
+                            }
+                            Text(d.time, style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+            }
+
+            if (upLog.isNotEmpty()) {
+                Text("网关上报（最近 ${upLog.size} 条）", style = MaterialTheme.typography.labelMedium)
+                upLog.takeLast(8).forEach { (topic, payload) ->
+                    Text(
+                        "↓ ${topic.substringAfterLast('/')}  ${payload.take(140)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                }
+            }
+        }
+    }
+}
+
 // ---------------- 网关 MQTT 重定向 ----------------
 
 @Composable
@@ -837,6 +908,9 @@ private fun PairingTab(vm: GatewayDetailViewModel) {
                 }
             }
         }
+
+        // MQTT 组网（本地 broker 下发 + 上报监听）
+        MqttPairingCard(vm)
 
         // 网关 MQTT 重定向（仅 zigbee 中枢网关）
         if (vm.type == com.atlantz.debugassist.net.scan.GwType.ZIGBEE) {
