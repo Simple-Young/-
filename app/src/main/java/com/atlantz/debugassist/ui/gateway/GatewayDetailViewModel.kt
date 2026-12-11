@@ -225,6 +225,8 @@ class GatewayDetailViewModel(
     /** PLC 无 SSH：经 telnet 一次性连接执行命令（输出为文本）。 */
     private suspend fun gwExec(command: String): String {
         if (type != GwType.PLC) return ssh.execCmd(command)
+        // PLC telnetd 单会话：先停掉实时日志流，避免并发会话挂起
+        stopPlcLogStream()
         val cred = settings.deviceCred(ip).first()
             ?: SettingsRepository.DeviceCred(ip, defaultUser(), defaultPassword())
         return com.atlantz.debugassist.net.telnet.TelnetSessionManager.oneShotExec(
@@ -238,12 +240,15 @@ class GatewayDetailViewModel(
             ssh.fetchFile(remotePath, localFile)
             return
         }
+        // PLC telnetd 单会话：先停掉实时日志流
+        stopPlcLogStream()
         val cred = settings.deviceCred(ip).first()
             ?: SettingsRepository.DeviceCred(ip, defaultUser(), defaultPassword())
         val out = com.atlantz.debugassist.net.telnet.TelnetSessionManager.oneShotExec(
             ip, telnetPort(), cred.user, cred.password, "base64 $remotePath",
             outputWaitMs = 15000,
         ) ?: throw IllegalStateException("Telnet 下载失败")
+        // oneShotExec 失败时可能返回空/登录提示，提取 base64 主体
         val clean = out.lineSequence()
             .joinToString("") { line ->
                 line.filter { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it == '+' || it == '/' || it == '=' }
@@ -251,7 +256,25 @@ class GatewayDetailViewModel(
         val bytes = java.util.Base64.getDecoder().decode(
             clean + "=".repeat((4 - clean.length % 4) % 4)
         )
+        if (bytes.size < 100 || !String(bytes, 0, 15, Charsets.US_ASCII).startsWith("SQLite format 3")) {
+            throw IllegalStateException("下载内容异常（${bytes.size}B）")
+        }
         localFile.writeBytes(bytes)
+    }
+
+    /**
+     * PLC 通过「已连接的交互终端」执行命令：发送命令后从终端输出增量中
+     * 提取结果行（避开 oneShotExec 与 PLC telnetd 的会话兼容问题）。
+     * 返回新增输出行；连接失败返回 null。
+     */
+    private suspend fun plcExecViaTerminal(command: String): List<String>? {
+        if (!ensureTerminal()) return null
+        val before = telnet.lines.value.size
+        telnet.send(command)
+        delay(2500)
+        return telnet.lines.value.drop(before)
+            .map { it.text.trim() }
+            .filter { it.isNotBlank() && it != command && !it.startsWith("~ #") }
     }
 
     /** 删除子设备（POST /device/remove），成功后刷新列表与数据库元数据。 */
@@ -336,6 +359,8 @@ class GatewayDetailViewModel(
                         telnet.send(cred.user)
                         delay(800)
                         if (cred.password.isNotBlank()) telnet.send(cred.password)
+                        delay(1200) // 等 shell 提示符出现
+                        telnet.markLoggedIn()
                     }
                 }
                 else -> {
@@ -496,9 +521,15 @@ class GatewayDetailViewModel(
         viewModelScope.launch {
             _busy.value = true
             try {
-                val out = gwExec("ls -l --block-size=K ${logGlob()} 2>/dev/null || ls -l ${logGlob()}")
-                _savedPath.value = "诊断: gwExec 返回 ${out.length} 字符, 前 80: ${out.take(80)}"
-                val files = out.lineSequence()
+                val linesOut = if (type == GwType.PLC)
+                    plcExecViaTerminal("ls -l --block-size=K ${logGlob()} 2>/dev/null || ls -l ${logGlob()}")
+                else
+                    ssh.execCmd("ls -l --block-size=K ${logGlob()} 2>/dev/null || ls -l ${logGlob()}").lines()
+                if (linesOut == null) {
+                    _savedPath.value = "列出日志失败: 终端未连接（请先在终端页连接）"
+                    return@launch
+                }
+                val files = linesOut.asSequence()
                     .map { com.atlantz.debugassist.util.AnsiStripper.strip(it).trim() }
                     .filter { it.startsWith("-") }
                     .mapNotNull { line ->
@@ -535,14 +566,17 @@ class GatewayDetailViewModel(
 
     /** 确保终端通道已连接（需要时自动连接并等待完成）。 */
     private suspend fun ensureTerminal(): Boolean {
-        val deadline = System.currentTimeMillis() + 15_000
+        val deadline = System.currentTimeMillis() + 20_000
         connectTerminal()
         while (System.currentTimeMillis() < deadline) {
-            val st = if (type == GwType.PLC) telnet.state.value else ssh.state.value
-            val connected = if (type == GwType.PLC)
-                st == com.atlantz.debugassist.net.telnet.TelnetState.CONNECTED
-            else st == com.atlantz.debugassist.net.ssh.SshState.CONNECTED
-            if (connected) return true
+            if (type == GwType.PLC) {
+                // TCP 连接后还需等 telnet 登录（用户名/密码）完成
+                if (telnet.state.value == com.atlantz.debugassist.net.telnet.TelnetState.CONNECTED &&
+                    telnet.loggedIn.value
+                ) return true
+            } else {
+                if (ssh.state.value == com.atlantz.debugassist.net.ssh.SshState.CONNECTED) return true
+            }
             delay(300)
         }
         return false
@@ -670,8 +704,15 @@ class GatewayDetailViewModel(
             _dbBusy.value = true
             try {
                 // glob 形式使文件名自带完整路径
-                val out = gwExec("ls -la ${dbGlob()} 2>/dev/null")
-                val files = out.lineSequence()
+                val linesOut = if (type == GwType.PLC)
+                    plcExecViaTerminal("ls -la ${dbGlob()} 2>/dev/null")
+                else
+                    ssh.execCmd("ls -la ${dbGlob()} 2>/dev/null").lines()
+                if (linesOut == null) {
+                    _dbError.value = "终端未连接，无法列出数据库"
+                    return@launch
+                }
+                val files = linesOut.asSequence()
                     .map { com.atlantz.debugassist.util.AnsiStripper.strip(it).trim() }
                     .filter { it.startsWith("-") }
                     .mapNotNull { line ->

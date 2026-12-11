@@ -27,6 +27,15 @@ enum class TelnetState { DISCONNECTED, CONNECTING, CONNECTED, ERROR }
 class TelnetSessionManager {
 
     private val _state = MutableStateFlow(TelnetState.DISCONNECTED)
+
+    /** TCP 已连且登录流程（用户名/密码）已完成的标志。 */
+    private val _loggedIn = MutableStateFlow(false)
+    val loggedIn: StateFlow<Boolean> = _loggedIn
+
+    /** 由外部（ViewModel autoLogin）在登录序列完成后调用。 */
+    fun markLoggedIn() {
+        _loggedIn.value = true
+    }
     val state: StateFlow<TelnetState> = _state
 
     private val _lines = MutableStateFlow<List<TerminalLine>>(emptyList())
@@ -58,6 +67,7 @@ class TelnetSessionManager {
     suspend fun connect(host: String, port: Int) = withContext(Dispatchers.IO) {
         if (running.get()) return@withContext
         _lines.value = emptyList()
+        _loggedIn.value = false
         _state.value = TelnetState.CONNECTING
         system("连接 $host:$port ...")
         try {
@@ -152,6 +162,7 @@ class TelnetSessionManager {
     }
 
     private fun cleanup() {
+        _loggedIn.value = false
         runCatching { client?.disconnect() }
         client = null
         _state.value = TelnetState.DISCONNECTED
@@ -211,11 +222,13 @@ class TelnetSessionManager {
                         return AnsiStripper.strip(buf.toString())
                     }
 
+                    // 盲发节奏（sleep 驱动）——真机验证可靠；高频 recv 轮询
+                    // 会使 PLC 的 telnetd/shell 会话进入异常状态
                     drain(1500) // banner / login prompt
                     out.write((user + "\n").toByteArray()); out.flush()
-                    waitUntil("assword:", "ogin:", ms = 4000) // Password: 或重新出现 login:
+                    drain(1500)
                     out.write((pass + "\n").toByteArray()); out.flush()
-                    waitUntil("# ", ms = 4000) // shell 提示符
+                    drain(2000) // shell prompt
                     out.write((command + "\n").toByteArray()); out.flush()
                     drain(outputWaitMs)
                     // 正常登出，避免设备端会话进程残留堆积
@@ -289,11 +302,12 @@ class TelnetStream(
                     return AnsiStripper.strip(buf.toString())
                 }
 
+                // 盲发节奏（同 oneShotExec，真机验证可靠）
                 drain(1500) // banner / login
                 out.write((user + "\n").toByteArray()); out.flush()
-                waitUntil("assword:", "ogin:", ms = 4000)
+                drain(1500)
                 out.write((pass + "\n").toByteArray()); out.flush()
-                waitUntil("# ", ms = 4000)
+                drain(2000) // shell prompt
                 out.write((command + "\n").toByteArray()); out.flush()
                 android.util.Log.i("PLC_LOG", "command sent: $command")
 
