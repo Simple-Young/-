@@ -681,7 +681,12 @@ private fun DatabaseTab(vm: GatewayDetailViewModel) {
             .padding(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text("网关 /root 下的 SQLite 数据库", style = MaterialTheme.typography.titleSmall)
+        Text(
+            if (vm.type == com.atlantz.debugassist.net.scan.GwType.PLC)
+                "网关 /customer/jinyun/data 下的 SQLite 数据库"
+            else "网关 /root 下的 SQLite 数据库",
+            style = MaterialTheme.typography.titleSmall,
+        )
 
         if (files.isEmpty()) {
             Text("（未发现数据库文件，点重试）", style = MaterialTheme.typography.labelSmall)

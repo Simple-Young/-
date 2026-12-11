@@ -669,11 +669,11 @@ class GatewayDetailViewModel(
         viewModelScope.launch {
             _dbBusy.value = true
             try {
-                // glob form so filenames carry the full /root/ path
+                // glob 形式使文件名自带完整路径
                 val out = gwExec("ls -la ${dbGlob()} 2>/dev/null")
                 val files = out.lineSequence()
                     .map { com.atlantz.debugassist.util.AnsiStripper.strip(it).trim() }
-                    .filter { it.startsWith("-") && it.contains("/root/") }
+                    .filter { it.startsWith("-") }
                     .mapNotNull { line ->
                         val parts = line.split(Regex("\\s+"))
                         if (parts.size < 9) return@mapNotNull null

@@ -193,13 +193,34 @@ class TelnetSessionManager {
                         return AnsiStripper.strip(buf.toString())
                     }
 
+                    /** 响应式等待：读到任一标记才继续（盲发固定延时会在慢设备上错位卡死认证）。 */
+                    fun waitUntil(vararg markers: String, ms: Long): String {
+                        val buf = StringBuilder()
+                        val deadline = System.currentTimeMillis() + ms
+                        while (System.currentTimeMillis() < deadline) {
+                            if (ins.available() > 0) {
+                                val b = ins.read()
+                                if (b < 0) break
+                                buf.append(b.toChar())
+                                val s = AnsiStripper.strip(buf.toString())
+                                if (markers.any { s.contains(it) }) return s
+                            } else {
+                                Thread.sleep(30)
+                            }
+                        }
+                        return AnsiStripper.strip(buf.toString())
+                    }
+
                     drain(1500) // banner / login prompt
                     out.write((user + "\n").toByteArray()); out.flush()
-                    drain(1200) // password prompt
+                    waitUntil("assword:", "ogin:", ms = 4000) // Password: 或重新出现 login:
                     out.write((pass + "\n").toByteArray()); out.flush()
-                    drain(1500) // shell prompt
+                    waitUntil("# ", ms = 4000) // shell 提示符
                     out.write((command + "\n").toByteArray()); out.flush()
                     drain(outputWaitMs)
+                    // 正常登出，避免设备端会话进程残留堆积
+                    out.write("exit\n".toByteArray()); out.flush()
+                    drain(500)
                 } finally {
                     runCatching { c.disconnect() }
                 }
@@ -252,11 +273,27 @@ class TelnetStream(
                     return AnsiStripper.strip(buf.toString())
                 }
 
+                /** 响应式等待：读到标记才继续（避免慢设备登录错位）。 */
+                fun waitUntil(vararg markers: String, ms: Long): String {
+                    val buf = StringBuilder()
+                    val deadline = System.currentTimeMillis() + ms
+                    while (System.currentTimeMillis() < deadline) {
+                        if (ins.available() > 0) {
+                            val b = ins.read()
+                            if (b < 0) break
+                            buf.append(b.toChar())
+                            val s = AnsiStripper.strip(buf.toString())
+                            if (markers.any { s.contains(it) }) return s
+                        } else Thread.sleep(30)
+                    }
+                    return AnsiStripper.strip(buf.toString())
+                }
+
                 drain(1500) // banner / login
                 out.write((user + "\n").toByteArray()); out.flush()
-                drain(1200) // password prompt
+                waitUntil("assword:", "ogin:", ms = 4000)
                 out.write((pass + "\n").toByteArray()); out.flush()
-                drain(1500) // shell prompt
+                waitUntil("# ", ms = 4000)
                 out.write((command + "\n").toByteArray()); out.flush()
                 android.util.Log.i("PLC_LOG", "command sent: $command")
 
@@ -289,6 +326,12 @@ class TelnetStream(
 
     fun stop() {
         running = false
+        // 先尝试正常登出（exit），再断开连接，避免设备端会话残留
+        runCatching {
+            client?.outputStream?.write("exit\n".toByteArray())
+            client?.outputStream?.flush()
+            Thread.sleep(300)
+        }
         runCatching { client?.disconnect() }
         client = null
     }
