@@ -209,6 +209,124 @@ class GatewayDetailViewModel(
             .format(java.util.Date((raw + base) * 1000))
     }
 
+    // ---------------- 网关信息页（PLC：telnet + TFTP；zigbee：HTTP API） ----------------
+
+    data class PlcGatewayInfo(
+        val version: String,
+        val model: String,
+        val vendor: String,
+        val mqttHost: String,
+        val mqttPort: String,
+        val mqttUser: String,
+        val mqttPass: String,
+        val mqttClientId: String,
+        val mosquittoLines: List<String>,
+    )
+
+    data class PlcDeviceCard(
+        val name: String,
+        val mac: String,
+        val model: String,
+        val room: String,
+        val state: String, // state_info JSON 摘要
+    )
+
+    private val _plcInfo = MutableStateFlow<PlcGatewayInfo?>(null)
+    val plcInfo: StateFlow<PlcGatewayInfo?> = _plcInfo
+
+    private val _plcDevices = MutableStateFlow<List<PlcDeviceCard>>(emptyList())
+    val plcDevices: StateFlow<List<PlcDeviceCard>> = _plcDevices
+
+    private val _plcInfoLoading = MutableStateFlow(false)
+    val plcInfoLoading: StateFlow<Boolean> = _plcInfoLoading
+
+    private val _plcInfoError = MutableStateFlow<String?>(null)
+    val plcInfoError: StateFlow<String?> = _plcInfoError
+
+    /** 加载 PLC 网关信息：版本/型号/MQTT 连接信息（telnet）+ 子设备（TFTP 拉 lme_devices.db）。 */
+    fun loadPlcGatewayInfo() {
+        viewModelScope.launch {
+            _plcInfoLoading.value = true
+            _plcInfoError.value = null
+            try {
+                // 走已验证可靠的交互终端通道（oneShotExec 对 PLC 输出易错位）
+                fun extractJson(lines: List<String>?): String? {
+                    val text = lines?.joinToString("\n") ?: return null
+                    val st = text.indexOf("{"); val en = text.lastIndexOf("}")
+                    return if (st >= 0 && en > st) text.substring(st, en + 1) else null
+                }
+                val version = plcExecViaTerminal("grep -aom1 'LME_V[0-9.]*' /customer/jinyun/plcp_run")
+                    ?.firstOrNull { it.contains("LME_V") && !it.contains("grep") }
+                    ?.let { Regex("LME_V[0-9.]+").find(it)?.value } ?: "未知"
+                val mqttInfoJson = extractJson(plcExecViaTerminal("cat /customer/jinyun/mqtt.info")) ?: "{}"
+                val productJson = extractJson(plcExecViaTerminal("cat /customer/jinyun/product.info")) ?: "{}"
+
+                var mqttHost = ""; var mqttPort = ""; var mqttUser = ""
+                var mqttPass = ""; var mqttClientId = ""
+                runCatching {
+                    val o = org.json.JSONObject(mqttInfoJson)
+                    mqttHost = o.optString("host"); mqttPort = o.optString("port")
+                    mqttUser = o.optString("username"); mqttPass = o.optString("password")
+                    mqttClientId = o.optString("clientId")
+                }
+                var model = ""; var vendor = ""
+                runCatching {
+                    val o = org.json.JSONObject(productJson)
+                    model = o.optString("modelCode"); vendor = o.optString("vendorCode")
+                }
+
+                // 子设备：TFTP 拉 lme_devices.db → devices_info + state_info
+                val ctx = DebugAssistApp.get()
+                val local = File(ctx.cacheDir, "plc_lme_devices.db")
+                gwFetchFile("/customer/jinyun/data/lme_devices.db", local)
+                val devices = mutableListOf<PlcDeviceCard>()
+                val states = mutableMapOf<String, String>()
+                android.database.sqlite.SQLiteDatabase.openDatabase(
+                    local.path, null, android.database.sqlite.SQLiteDatabase.OPEN_READONLY
+                ).use { db ->
+                    db.rawQuery("SELECT mac, data FROM state_info", null).use { cur ->
+                        while (cur.moveToNext()) {
+                            cur.getString(0)?.let { states[it] = cur.getString(1) ?: "" }
+                        }
+                    }
+                    db.rawQuery(
+                        "SELECT mac, pid, cloud_type, name, room FROM devices_info ORDER BY mac", null
+                    ).use { cur ->
+                        while (cur.moveToNext()) {
+                            val mac = cur.getString(0) ?: continue
+                            devices.add(
+                                PlcDeviceCard(
+                                    name = cur.getString(3) ?: mac,
+                                    mac = mac,
+                                    model = cur.getString(2) ?: "",
+                                    room = cur.getString(4) ?: "",
+                                    state = states[mac] ?: "",
+                                )
+                            )
+                        }
+                    }
+                }
+
+                _plcInfo.value = PlcGatewayInfo(
+                    version = version,
+                    model = model,
+                    vendor = vendor,
+                    mqttHost = mqttHost,
+                    mqttPort = mqttPort,
+                    mqttUser = mqttUser,
+                    mqttPass = mqttPass,
+                    mqttClientId = mqttClientId,
+                    mosquittoLines = emptyList(),
+                )
+                _plcDevices.value = devices
+            } catch (e: Exception) {
+                _plcInfoError.value = "获取失败: ${e.message}"
+            } finally {
+                _plcInfoLoading.value = false
+            }
+        }
+    }
+
     // ---------------- 按网关类型的路径与执行通道 ----------------
 
     // 日志目录 glob：zigbee 为 /var/log/rex 系列文件，PLC 为 jinyun log 目录下的 log 文件
@@ -290,7 +408,7 @@ class GatewayDetailViewModel(
         if (!ensureTerminal()) return null
         val before = telnet.lines.value.size
         telnet.send(command)
-        delay(2500)
+        delay(4000)
         return telnet.lines.value.drop(before)
             .map { it.text.trim() }
             .filter { it.isNotBlank() && it != command && !it.startsWith("~ #") }

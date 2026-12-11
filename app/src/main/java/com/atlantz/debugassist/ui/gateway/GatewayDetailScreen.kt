@@ -62,8 +62,8 @@ fun GatewayDetailScreen(
 
     val tabs = remember(type) {
         when (type) {
-            GwType.ZIGBEE -> listOf("终端", "IPK 管理", "日志", "Web", "数据库", "配网", "MQTT")
-            GwType.PLC -> listOf("终端", "日志", "数据库", "配网", "MQTT")
+            GwType.ZIGBEE -> listOf("终端", "IPK 管理", "日志", "网关信息", "数据库", "配网", "MQTT")
+            GwType.PLC -> listOf("网关信息", "终端", "日志", "数据库", "配网", "MQTT")
             GwType.GENERIC -> listOf("终端", "数据库", "配网", "MQTT")
         }
     }
@@ -93,15 +93,17 @@ fun GatewayDetailScreen(
                 Tab(selected = tab == i, onClick = { tab = i }, text = { Text(t) })
             }
         }
-        when (tabs[tab.coerceIn(0, tabs.size - 1)]) {
-            "终端" -> TerminalTab(vm)
-            "IPK 管理" -> IpkTab(vm)
-            "日志" -> LogTab(vm)
-            "Web" -> WebTab(vm)
-            "数据库" -> DatabaseTab(vm)
-            "配网" -> PairingTab(vm)
-            "MQTT" -> MqttTab(vm)
-        }
+            val tabName = tabs[tab.coerceIn(0, tabs.size - 1)]
+            when {
+                tabName == "终端" -> TerminalTab(vm)
+                tabName == "IPK 管理" -> IpkTab(vm)
+                tabName == "日志" -> LogTab(vm)
+                tabName == "Web" || (tabName == "网关信息" && vm.type != com.atlantz.debugassist.net.scan.GwType.PLC) -> WebTab(vm)
+                tabName == "网关信息" -> PlcInfoTab(vm)
+                tabName == "数据库" -> DatabaseTab(vm)
+                tabName == "配网" -> PairingTab(vm)
+                tabName == "MQTT" -> MqttTab(vm)
+            }
     }
 }
 
@@ -852,6 +854,83 @@ private fun MqttPairingCard(vm: GatewayDetailViewModel) {
                         style = MaterialTheme.typography.labelSmall,
                         fontFamily = FontFamily.Monospace,
                     )
+                }
+            }
+        }
+    }
+}
+
+// ---------------- 网关信息（PLC，数据来自 telnet + lme_devices.db） ----------------
+
+@Composable
+private fun PlcInfoTab(vm: GatewayDetailViewModel) {
+    val info by vm.plcInfo.collectAsState()
+    val devices by vm.plcDevices.collectAsState()
+    val loading by vm.plcInfoLoading.collectAsState()
+    val error by vm.plcInfoError.collectAsState()
+
+    androidx.compose.runtime.LaunchedEffect(Unit) { vm.loadPlcGatewayInfo() }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("网关信息", style = MaterialTheme.typography.titleMedium)
+            OutlinedButton(onClick = { vm.loadPlcGatewayInfo() }, enabled = !loading) {
+                Text(if (loading) "加载中..." else "刷新")
+            }
+        }
+        error?.let {
+            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        }
+
+        info?.let { o ->
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("网关信息", style = MaterialTheme.typography.titleSmall)
+                    InfoLine("型号", o.model)
+                    InfoLine("厂商", o.vendor)
+                    InfoLine("版本号", o.version)
+                    InfoLine("子设备数", "${devices.size}")
+                }
+            }
+
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("MQTT 连接信息（云端）", style = MaterialTheme.typography.titleSmall)
+                    InfoLine("服务器", o.mqttHost)
+                    InfoLine("端口", o.mqttPort)
+                    InfoLine("用户名", o.mqttUser)
+                    InfoLine("密码", o.mqttPass)
+                    InfoLine("Client ID", o.mqttClientId)
+                }
+            }
+
+            Text("子设备 (${devices.size})", style = MaterialTheme.typography.titleSmall)
+            devices.chunked(2).forEach { rowDevices ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    rowDevices.forEach { d ->
+                        Card(modifier = Modifier.weight(1f)) {
+                            Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(d.name, style = MaterialTheme.typography.labelLarge, maxLines = 2)
+                                Text(
+                                    d.mac,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontFamily = FontFamily.Monospace,
+                                )
+                                InfoLine("型号", d.model)
+                                InfoLine("房间", d.room.ifBlank { "—" })
+                            }
+                        }
+                    }
+                    if (rowDevices.size == 1) Spacer(Modifier.weight(1f))
                 }
             }
         }
