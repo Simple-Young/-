@@ -418,6 +418,25 @@ private fun WebTab(vm: GatewayDetailViewModel) {
                                 )
                             }
                         }
+
+                        // 插件 MQTT 连接信息（gateway.db PluginConfInfo）
+                        val pluginMqtt by vm.pluginMqttInfo.collectAsState()
+                        if (pluginMqtt.isNotEmpty()) {
+                            Text("MQTT 连接信息", style = MaterialTheme.typography.labelMedium)
+                            val labels = linkedMapOf(
+                                "p_mqtt_host" to "服务器",
+                                "p_mqtt_port" to "端口",
+                                "p_client_id" to "Client ID",
+                                "p_device_id" to "Device ID",
+                                "p_secure_key" to "Secure Key",
+                                "p_http_url" to "授权 URL",
+                            )
+                            labels.forEach { (key, label) ->
+                                pluginMqtt[key]?.let { v ->
+                                    InfoLine(label, v)
+                                }
+                            }
+                        }
                     }
                 }
             }

@@ -135,7 +135,6 @@ class GatewayDetailViewModel(
                     )
                 }
             }
-            db.close()
 
             // vendor / SWBuildId / DateCode live in database_rexsdk
             val rexsdk = File(ctx.cacheDir, "meta_database_rexsdk")
@@ -171,8 +170,35 @@ class GatewayDetailViewModel(
                 )
             }
             _deviceMeta.value = map
+
+            // 插件的 MQTT 连接信息（gateway.db PluginConfInfo 键值对）
+            val mqttInfo = linkedMapOf<String, String>()
+            db.rawQuery(
+                "SELECT Key, Value FROM PluginConfInfo WHERE Key IN " +
+                    "('p_mqtt_host','p_mqtt_port','p_client_id','p_device_id','p_secure_key','p_http_url') " +
+                    "ORDER BY SN",
+                null
+            ).use { cur ->
+                while (cur.moveToNext()) {
+                    val key = cur.getString(0) ?: continue
+                    val value = runCatching { cur.getString(1) }.getOrNull()
+                        ?: cur.valueOfBlob(1) ?: ""
+                    mqttInfo[key] = value
+                }
+            }
+            _pluginMqttInfo.value = mqttInfo
+            db.close()
         }
     }
+
+    private fun android.database.Cursor.valueOfBlob(index: Int): String? =
+        runCatching {
+            val bytes = this.getBlob(index)
+            String(bytes, Charsets.UTF_8)
+        }.getOrNull()
+
+    private val _pluginMqttInfo = MutableStateFlow<Map<String, String>>(emptyMap())
+    val pluginMqttInfo: StateFlow<Map<String, String>> = _pluginMqttInfo
 
     private fun formatDbTime(raw: Long): String {
         // BaseInfo.CreateTime counts seconds from a gateway-fixed base.
