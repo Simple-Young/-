@@ -840,7 +840,9 @@ class GatewayDetailViewModel(
                         put("parentDeviceId", "")
                         put("deviceId", deviceId)
                         put("code", pairingCode())
-                        put("value", org.json.JSONObject().put("join_second", _pairingSeconds.value))
+                        // 网关固件按字符串解析 join_second（数字会被忽略，
+                        // 真机验证：字符串版本 "Permit join successful!"）
+                        put("value", org.json.JSONObject().put("join_second", _pairingSeconds.value.toString()))
                     }
                 )
             )
