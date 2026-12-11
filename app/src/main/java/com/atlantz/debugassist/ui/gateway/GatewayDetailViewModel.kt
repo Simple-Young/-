@@ -209,6 +209,51 @@ class GatewayDetailViewModel(
             .format(java.util.Date((raw + base) * 1000))
     }
 
+    // ---------------- 按网关类型的路径与执行通道 ----------------
+
+    // 日志目录 glob：zigbee 为 /var/log/rex 系列文件，PLC 为 jinyun log 目录下的 log 文件
+    private fun logGlob(): String =
+        if (type == GwType.PLC) "/customer/jinyun/log/*.log" else "/var/log/rex*"
+
+    /** 数据库 glob：zigbee=/root 下，PLC=/customer/jinyun/data */
+    private fun dbGlob(): String =
+        if (type == GwType.PLC) "/customer/jinyun/data/*.db" else "/root/*.db /root/database*"
+
+    private suspend fun defaultLogSource(): String =
+        if (type == GwType.PLC) "tail -f /customer/jinyun/log/logclass-debug.log" else "logread -f"
+
+    /** PLC 无 SSH：经 telnet 一次性连接执行命令（输出为文本）。 */
+    private suspend fun gwExec(command: String): String {
+        if (type != GwType.PLC) return ssh.execCmd(command)
+        val cred = settings.deviceCred(ip).first()
+            ?: SettingsRepository.DeviceCred(ip, defaultUser(), defaultPassword())
+        return com.atlantz.debugassist.net.telnet.TelnetSessionManager.oneShotExec(
+            ip, telnetPort(), cred.user, cred.password, command
+        ) ?: throw IllegalStateException("Telnet 执行失败")
+    }
+
+    /** 下载远端文件；PLC 走 telnet + base64（pty 会损坏二进制直传）。 */
+    private suspend fun gwFetchFile(remotePath: String, localFile: File) {
+        if (type != GwType.PLC) {
+            ssh.fetchFile(remotePath, localFile)
+            return
+        }
+        val cred = settings.deviceCred(ip).first()
+            ?: SettingsRepository.DeviceCred(ip, defaultUser(), defaultPassword())
+        val out = com.atlantz.debugassist.net.telnet.TelnetSessionManager.oneShotExec(
+            ip, telnetPort(), cred.user, cred.password, "base64 $remotePath",
+            outputWaitMs = 15000,
+        ) ?: throw IllegalStateException("Telnet 下载失败")
+        val clean = out.lineSequence()
+            .joinToString("") { line ->
+                line.filter { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it == '+' || it == '/' || it == '=' }
+            }
+        val bytes = java.util.Base64.getDecoder().decode(
+            clean + "=".repeat((4 - clean.length % 4) % 4)
+        )
+        localFile.writeBytes(bytes)
+    }
+
     /** 删除子设备（POST /device/remove），成功后刷新列表与数据库元数据。 */
     fun deleteDevice(deviceName: String) {
         viewModelScope.launch {
@@ -388,14 +433,19 @@ class GatewayDetailViewModel(
 
     fun startLog() {
         viewModelScope.launch {
+            if (!ensureTerminal()) return@launch
             if (type == GwType.PLC) telnet.send(_logSource.value) else ssh.send(_logSource.value)
         }
     }
 
     fun stopLog() {
+        if (type == GwType.PLC) {
+            stopPlcLogStream()
+            return
+        }
         viewModelScope.launch {
             // Ctrl-C to stop tailing
-            if (type == GwType.PLC) telnet.sendRaw("\u0003") else ssh.sendRaw("\u0003")
+            ssh.sendRaw("\u0003")
         }
     }
 
@@ -428,7 +478,7 @@ class GatewayDetailViewModel(
     private val _rexFiles = MutableStateFlow<List<RexLogFile>>(emptyList())
     val rexFiles: StateFlow<List<RexLogFile>> = _rexFiles
 
-    private val _selectedRex = MutableStateFlow("/var/log/rex_gw_zbridge.log")
+    private val _selectedRex = MutableStateFlow("")
     val selectedRex: StateFlow<String> = _selectedRex
 
     private val _logMode = MutableStateFlow(LogMode.REX)
@@ -441,17 +491,18 @@ class GatewayDetailViewModel(
         _logMode.value = mode
     }
 
-    /** List /var/log/rex* files (newest first). */
+    /** 列出网关日志目录下的 .log 文件（活跃主文件排最前）。 */
     fun listRexLogs() {
         viewModelScope.launch {
             _busy.value = true
             try {
-                val out = ssh.execCmd("ls -l --block-size=K /var/log/rex* 2>/dev/null || ls -l /var/log/rex*")
+                val out = gwExec("ls -l --block-size=K ${logGlob()} 2>/dev/null || ls -l ${logGlob()}")
+                _savedPath.value = "诊断: gwExec 返回 ${out.length} 字符, 前 80: ${out.take(80)}"
                 val files = out.lineSequence()
-                    .map { it.trim() }
-                    .filter { it.contains("rex") }
+                    .map { com.atlantz.debugassist.util.AnsiStripper.strip(it).trim() }
+                    .filter { it.startsWith("-") }
                     .mapNotNull { line ->
-                        // busybox ls -l: -rw-r--r-- 1 root root 531138 Dec 11 13:39 file
+                        // busybox ls -l: -rw-r--r-- 1 root root 531138 Dec 11 13:39 /path/file
                         val parts = line.split(Regex("\\s+"))
                         if (parts.size < 9) return@mapNotNull null
                         val sizeKb = runCatching {
@@ -459,14 +510,19 @@ class GatewayDetailViewModel(
                         }.getOrDefault(0)
                         RexLogFile(parts[8], sizeKb, "${parts[5]} ${parts[6]} ${parts[7]}")
                     }
-                    .sortedByDescending { it.path }
+                    // 活跃主文件（不带 .数字 轮转后缀）排最前
+                    .sortedBy { if (Regex("\\.\\d+$").containsMatchIn(it.path)) 1 else 0 }
                     .toList()
                 _rexFiles.value = files
                 if (files.isNotEmpty() && _selectedRex.value.isBlank()) {
                     _selectedRex.value = files.first().path
                 }
+                if (_logSource.value == "logread -f" && type == GwType.PLC) {
+                    _logSource.value = defaultLogSource()
+                }
             } catch (e: Exception) {
-                ipkLog("列出 rex 日志失败: ${e.message}")
+                ipkLog("列出日志文件失败: ${e.message}")
+                _savedPath.value = "列出日志失败: ${e.message}" // 显示在日志 Tab 供排查
             } finally {
                 _busy.value = false
             }
@@ -477,15 +533,67 @@ class GatewayDetailViewModel(
         _selectedRex.value = path
     }
 
-    /** Start tailing the selected rex log in the terminal area. */
+    /** 确保终端通道已连接（需要时自动连接并等待完成）。 */
+    private suspend fun ensureTerminal(): Boolean {
+        val deadline = System.currentTimeMillis() + 15_000
+        connectTerminal()
+        while (System.currentTimeMillis() < deadline) {
+            val st = if (type == GwType.PLC) telnet.state.value else ssh.state.value
+            val connected = if (type == GwType.PLC)
+                st == com.atlantz.debugassist.net.telnet.TelnetState.CONNECTED
+            else st == com.atlantz.debugassist.net.ssh.SshState.CONNECTED
+            if (connected) return true
+            delay(300)
+        }
+        return false
+    }
+
+    /** Start tailing the selected log. PLC: standalone telnet stream; zigbee: terminal tail -f. */
     fun tailRexLog() {
+        android.util.Log.i("PLC_LOG", "tailRexLog called, type=$type, selected=${_selectedRex.value}")
+        if (type == GwType.PLC) {
+            startPlcLogStream()
+            return
+        }
         viewModelScope.launch {
-            if (type == GwType.PLC) telnet.send("tail -f ${_selectedRex.value}")
-            else ssh.send("tail -f ${_selectedRex.value}")
+            if (!ensureTerminal()) {
+                _savedPath.value = "实时查看失败: 请先在终端页连接 SSH"
+                return@launch
+            }
+            ssh.send("tail -f ${_selectedRex.value}")
         }
     }
 
-    /** Download the selected rex log to the phone (exec cat; dropbear has no SFTP). */
+    // ---------------- PLC 独立 telnet 流式日志 ----------------
+
+    private var plcLogStream: com.atlantz.debugassist.net.telnet.TelnetStream? = null
+
+    private val _plcLogLines = MutableStateFlow<List<String>>(emptyList())
+    val plcLogLines: StateFlow<List<String>> = _plcLogLines
+
+    fun startPlcLogStream() {
+        viewModelScope.launch {
+            stopPlcLogStream()
+            _plcLogLines.value = emptyList()
+            val cred = settings.deviceCred(ip).first()
+                ?: SettingsRepository.DeviceCred(ip, defaultUser(), defaultPassword())
+            pairLog("实时日志: tail -f ${_selectedRex.value}（独立 telnet 会话）")
+            plcLogStream = com.atlantz.debugassist.net.telnet.TelnetStream(
+                ip, telnetPort(), cred.user, cred.password,
+                "tail -f ${_selectedRex.value}",
+            ) { line ->
+                val updated = _plcLogLines.value + line
+                _plcLogLines.value = if (updated.size > 1000) updated.takeLast(1000) else updated
+            }.also { it.start() }
+        }
+    }
+
+    fun stopPlcLogStream() {
+        plcLogStream?.stop()
+        plcLogStream = null
+    }
+
+    /** Download the selected log to the phone (SSH cat / PLC telnet base64). */
     fun downloadRexLog() {
         viewModelScope.launch {
             _logSaving.value = true
@@ -495,7 +603,7 @@ class GatewayDetailViewModel(
                 val base = _selectedRex.value.substringAfterLast('/')
                 val ts = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).format(java.util.Date())
                 val f = File(dir, "${base}_$ts")
-                ssh.fetchFile(_selectedRex.value, f)
+                gwFetchFile(_selectedRex.value, f)
                 _savedPath.value = "已下载: ${f.absolutePath} (${f.length() / 1024}KB)"
             } catch (e: Exception) {
                 _savedPath.value = "下载失败: ${e.message}"
@@ -562,7 +670,7 @@ class GatewayDetailViewModel(
             _dbBusy.value = true
             try {
                 // glob form so filenames carry the full /root/ path
-                val out = ssh.execCmd("ls -la /root/*.db /root/database* 2>/dev/null")
+                val out = gwExec("ls -la ${dbGlob()} 2>/dev/null")
                 val files = out.lineSequence()
                     .map { com.atlantz.debugassist.util.AnsiStripper.strip(it).trim() }
                     .filter { it.startsWith("-") && it.contains("/root/") }
@@ -595,7 +703,7 @@ class GatewayDetailViewModel(
             try {
                 val ctx = DebugAssistApp.get()
                 val local = File(ctx.cacheDir, "remote_" + path.substringAfterLast('/'))
-                ssh.fetchFile(path, local)
+                gwFetchFile(path, local)
                 dbHandle?.close()
                 dbHandle = android.database.sqlite.SQLiteDatabase.openDatabase(
                     local.path, null, android.database.sqlite.SQLiteDatabase.OPEN_READONLY
@@ -1079,6 +1187,7 @@ class GatewayDetailViewModel(
     }
 
     override fun onCleared() {
+        stopPlcLogStream()
         runCatching { dbHandle?.close() }
         discovery.stop()
         super.onCleared()

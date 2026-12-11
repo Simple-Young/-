@@ -156,4 +156,140 @@ class TelnetSessionManager {
         client = null
         _state.value = TelnetState.DISCONNECTED
     }
+
+    companion object {        /**
+         * One-shot telnet session for devices without SSH: login, run a single
+         * command, collect its output, disconnect. Used for PLC gateways to
+         * list/download files (binary content should be base64-encoded remotely).
+         */
+        suspend fun oneShotExec(
+            host: String,
+            port: Int,
+            user: String,
+            pass: String,
+            command: String,
+            outputWaitMs: Long = 8000,
+        ): String? = withContext(Dispatchers.IO) {
+            runCatching {
+                val c = TelnetClient()
+                c.connectTimeout = 5000
+                c.connect(host, port)
+                try {
+                    val ins = c.inputStream
+                    val out = c.outputStream
+
+                    fun drain(ms: Long): String {
+                        val buf = StringBuilder()
+                        val deadline = System.currentTimeMillis() + ms
+                        while (System.currentTimeMillis() < deadline) {
+                            if (ins.available() > 0) {
+                                val b = ins.read()
+                                if (b < 0) break
+                                buf.append(b.toChar())
+                            } else {
+                                Thread.sleep(30)
+                            }
+                        }
+                        return AnsiStripper.strip(buf.toString())
+                    }
+
+                    drain(1500) // banner / login prompt
+                    out.write((user + "\n").toByteArray()); out.flush()
+                    drain(1200) // password prompt
+                    out.write((pass + "\n").toByteArray()); out.flush()
+                    drain(1500) // shell prompt
+                    out.write((command + "\n").toByteArray()); out.flush()
+                    drain(outputWaitMs)
+                } finally {
+                    runCatching { c.disconnect() }
+                }
+            }.getOrNull()
+        }
+    }
+}
+
+/**
+ * 独立的 telnet 流式会话：登录后执行持续输出命令（如 tail -f），
+ * 按行回调输出。与交互式终端通道互不影响，用于 PLC 网关实时日志。
+ */
+class TelnetStream(
+    private val host: String,
+    private val port: Int,
+    private val user: String,
+    private val pass: String,
+    private val command: String,
+    private val onLine: (String) -> Unit,
+) {
+    private var client: TelnetClient? = null
+
+    @Volatile private var running = false
+    private var thread: Thread? = null
+
+    fun start(): Boolean {
+        if (running) return true
+        running = true
+        thread = Thread {
+            runCatching {
+                android.util.Log.i("PLC_LOG", "stream connecting $host:$port")
+                val c = TelnetClient()
+                c.setConnectTimeout(5000)
+                c.connect(host, port)
+                client = c
+                android.util.Log.i("PLC_LOG", "connected, logging in")
+                val ins = c.inputStream
+                val out = c.outputStream
+
+                fun drain(ms: Long): String {
+                    val buf = StringBuilder()
+                    val deadline = System.currentTimeMillis() + ms
+                    while (System.currentTimeMillis() < deadline) {
+                        if (ins.available() > 0) {
+                            val b = ins.read()
+                            if (b < 0) break
+                            buf.append(b.toChar())
+                        } else Thread.sleep(30)
+                    }
+                    return AnsiStripper.strip(buf.toString())
+                }
+
+                drain(1500) // banner / login
+                out.write((user + "\n").toByteArray()); out.flush()
+                drain(1200) // password prompt
+                out.write((pass + "\n").toByteArray()); out.flush()
+                drain(1500) // shell prompt
+                out.write((command + "\n").toByteArray()); out.flush()
+                android.util.Log.i("PLC_LOG", "command sent: $command")
+
+                val lineBuf = StringBuilder()
+                var lineCount = 0
+                while (running) {
+                    if (ins.available() > 0) {
+                        val b = ins.read()
+                        if (b < 0) break
+                        lineBuf.append(b.toChar())
+                        if (b == '\n'.code) {
+                            val line = AnsiStripper.strip(
+                                lineBuf.toString().replace("\r", "")
+                            )
+                            lineCount++
+                            if (lineCount <= 3) android.util.Log.i("PLC_LOG", "line: $line")
+                            if (line.isNotBlank()) onLine(line)
+                            lineBuf.clear()
+                        }
+                    } else Thread.sleep(30)
+                }
+                android.util.Log.i("PLC_LOG", "stream ended, lines=$lineCount")
+            }
+            running = false
+            android.util.Log.e("PLC_LOG", "stream thread exited")
+        }.apply { name = "telnet-stream"; isDaemon = true; start() }
+        android.util.Log.i("PLC_LOG", "stream thread started")
+        return true
+    }
+
+    fun stop() {
+        running = false
+        runCatching { client?.disconnect() }
+        client = null
+    }
 }

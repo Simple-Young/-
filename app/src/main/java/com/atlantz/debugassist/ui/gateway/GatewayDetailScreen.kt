@@ -260,13 +260,19 @@ private fun fileNameOf(uri: Uri, context: android.content.Context): String {
 
 @Composable
 private fun LogTab(vm: GatewayDetailViewModel) {
-    val lines by vm.terminalLines.collectAsState()
     val saving by vm.logSaving.collectAsState()
     val savedPath by vm.savedPath.collectAsState()
     val mode by vm.logMode.collectAsState()
     val rexFiles by vm.rexFiles.collectAsState()
     val selectedRex by vm.selectedRex.collectAsState()
     var showRestartConfirm by rememberSaveable { mutableStateOf(false) }
+    // PLC: dedicated telnet stream lines; zigbee: interactive terminal lines
+    val plcLines by vm.plcLogLines.collectAsState()
+    val termLines by vm.terminalLines.collectAsState()
+    val lines: List<com.atlantz.debugassist.ui.components.TerminalLine> =
+        if (vm.type == com.atlantz.debugassist.net.scan.GwType.PLC)
+            plcLines.map { com.atlantz.debugassist.ui.components.TerminalLine(it, com.atlantz.debugassist.ui.components.TerminalLine.Kind.OUTPUT) }
+        else termLines
 
     androidx.compose.runtime.LaunchedEffect(Unit) { vm.listRexLogs() }
 
