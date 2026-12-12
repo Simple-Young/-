@@ -36,10 +36,24 @@ class GatewayDetailViewModel(
     private fun defaultUser() = if (type == GwType.PLC) "root" else "root"
     private fun defaultPassword() = if (type == GwType.PLC) "1234321" else "admin"
 
-    val ssh = SshSessionManager()
-    val telnet = TelnetSessionManager()
+    // 会话管理器挂在全局注册表上：页面切换后连接保持（侧边栏可见状态）
+    private val sessionEntry =
+        com.atlantz.debugassist.net.gateway.GatewaySessionRegistry.getOrCreate(ip, type)
+    val ssh = sessionEntry.ssh
+    val telnet = sessionEntry.telnet
     val mqtt = MqttClientWrapper()
     val discovery = com.atlantz.debugassist.net.scan.GatewayDiscovery()
+
+    init {
+        // 注册劫持/恢复闭包供「MQTT 服务端」页集中调用（页面销毁后闭包仍有效，
+        // 其捕获的 ssh/telnet 均为注册表持有的实例）
+        sessionEntry.applyHijack = {
+            if (type == GwType.PLC) plcHijackNow() else zigbeeHijackNow()
+        }
+        sessionEntry.restoreHijack = {
+            if (type == GwType.PLC) plcRestoreNow() else zigbeeRestoreNow()
+        }
+    }
 
     private val _gwInfo = MutableStateFlow<com.atlantz.debugassist.net.scan.GatewayInfo?>(null)
     val gwInfo: StateFlow<com.atlantz.debugassist.net.scan.GatewayInfo?> = _gwInfo
@@ -1183,34 +1197,37 @@ class GatewayDetailViewModel(
     fun redirectPlcMqttToApp() {
         viewModelScope.launch {
             _plcRedirectBusy.value = true
-            try {
-                // 1. App broker 先跑起来
-                val broker = com.atlantz.debugassist.service.ServerRegistry.broker
-                if (broker.state.value != com.atlantz.debugassist.net.broker.BrokerState.RUNNING) {
-                    if (!broker.start(1883)) {
-                        _plcRedirectState.value = "本地 MQTT 服务端启动失败（端口占用？）"
-                        return@launch
-                    }
-                    com.atlantz.debugassist.service.DebugServerService.start(DebugAssistApp.get())
-                }
-                val phoneIp = com.atlantz.debugassist.util.NetUtil.localIpv4Addresses().firstOrNull()
-                    ?: throw IllegalStateException("手机无局域网 IP")
+            _plcRedirectState.value = plcHijackNow()
+            _plcRedirectBusy.value = false
+        }
+    }
 
-                _plcRedirectState.value = "修改网关 mqtt.info host → $phoneIp 并重启 plcp_run ..."
-                val cmd = "cp /customer/jinyun/mqtt.info /customer/jinyun/mqtt.info.bak 2>/dev/null; " +
-                    "sed -i 's/\"host\":\"[^\"]*\"/\"host\":\"$phoneIp\"/' /customer/jinyun/mqtt.info; " +
-                    "cat /customer/jinyun/mqtt.info; " +
-                    "kill \$(pidof plcp_run)"
-                gwExec(cmd)
-                _plcRedirectState.value = "已下发。等待网关 plcp_run 重启并连入 App broker（10~30 秒）..."
-                delay(10_000)
-                _plcRedirectState.value = "重定向完成。可发送 MQTT 组网命令；调试完请点「恢复云端」"
-                pairLog("PLC MQTT 已重定向到 App broker（$phoneIp:1883）")
-            } catch (e: Exception) {
-                _plcRedirectState.value = "重定向失败: ${e.message}"
-            } finally {
-                _plcRedirectBusy.value = false
+    /** PLC 劫持核心：改 mqtt.info host → 手机 IP + kill plcp_run（monitor 拉起）。返回结果描述。 */
+    private suspend fun plcHijackNow(): String {
+        return try {
+            // App broker 先跑起来
+            val broker = com.atlantz.debugassist.service.ServerRegistry.broker
+            if (broker.state.value != com.atlantz.debugassist.net.broker.BrokerState.RUNNING) {
+                if (!broker.start(1883)) return "本地 MQTT 服务端启动失败（端口占用？）"
+                com.atlantz.debugassist.service.DebugServerService.start(DebugAssistApp.get())
             }
+            val phoneIp = com.atlantz.debugassist.util.NetUtil.localIpv4Addresses().firstOrNull()
+                ?: return "失败：手机无局域网 IP"
+
+            val cmd = "cp /customer/jinyun/mqtt.info /customer/jinyun/mqtt.info.bak 2>/dev/null; " +
+                "sed -i 's/\"host\":\"[^\"]*\"/\"host\":\"$phoneIp\"/' /customer/jinyun/mqtt.info; " +
+                "cat /customer/jinyun/mqtt.info; " +
+                "kill \$(pidof plcp_run)"
+            gwExec(cmd)
+            delay(10_000)
+            com.atlantz.debugassist.net.gateway.MqttHijackRegistry.mark(
+                ip, type, "$phoneIp:1883"
+            ) { plcRestoreNow() }
+            pairLog("PLC MQTT 已重定向到 App broker（$phoneIp:1883）")
+            "重定向完成（$phoneIp:1883）。网关 plcp_run 将连入 App broker。"
+        } catch (e: Exception) {
+            pairLog("重定向失败: ${e.message}")
+            "重定向失败: ${e.message}"
         }
     }
 
@@ -1218,20 +1235,24 @@ class GatewayDetailViewModel(
     fun restorePlcMqtt() {
         viewModelScope.launch {
             _plcRedirectBusy.value = true
-            try {
-                _plcRedirectState.value = "恢复 mqtt.info 并重启 plcp_run ..."
-                val cmd = "cp /customer/jinyun/mqtt.info.bak /customer/jinyun/mqtt.info 2>/dev/null; " +
-                    "cat /customer/jinyun/mqtt.info; " +
-                    "kill \$(pidof plcp_run)"
-                gwExec(cmd)
-                delay(3000)
-                _plcRedirectState.value = "已恢复云端 MQTT（mqtt.ikingcity.com）"
-                pairLog("PLC MQTT 已恢复云端配置")
-            } catch (e: Exception) {
-                _plcRedirectState.value = "恢复失败: ${e.message}"
-            } finally {
-                _plcRedirectBusy.value = false
-            }
+            _plcRedirectState.value = plcRestoreNow()
+            _plcRedirectBusy.value = false
+        }
+    }
+
+    private suspend fun plcRestoreNow(): String {
+        return try {
+            val cmd = "cp /customer/jinyun/mqtt.info.bak /customer/jinyun/mqtt.info 2>/dev/null; " +
+                "cat /customer/jinyun/mqtt.info; " +
+                "kill \$(pidof plcp_run)"
+            gwExec(cmd)
+            delay(3000)
+            com.atlantz.debugassist.net.gateway.MqttHijackRegistry.unmark(ip)
+            pairLog("PLC MQTT 已恢复云端配置")
+            "已恢复云端 MQTT（mqtt.ikingcity.com）"
+        } catch (e: Exception) {
+            pairLog("恢复失败: ${e.message}")
+            "恢复失败: ${e.message}"
         }
     }
 
@@ -1436,75 +1457,77 @@ class GatewayDetailViewModel(
     fun redirectMqttToApp() {
         viewModelScope.launch {
             _mqttRedirectBusy.value = true
-            try {
-                val ctx = DebugAssistApp.get()
-                val phoneIp = com.atlantz.debugassist.util.NetUtil.localIpv4Addresses().firstOrNull()
-                if (phoneIp == null) {
-                    _mqttRedirectState.value = "失败：手机无局域网 IP"
-                    return@launch
+            _mqttRedirectState.value = zigbeeHijackNow()
+            _mqttRedirectBusy.value = false
+        }
+    }
+
+    /** zigbee 劫持核心：备份并改 gateway.db + DNS 劫持 + 重启 zigbee_bridge。返回结果描述。 */
+    private suspend fun zigbeeHijackNow(): String {
+        try {
+            val ctx = DebugAssistApp.get()
+            val phoneIp = com.atlantz.debugassist.util.NetUtil.localIpv4Addresses().firstOrNull()
+                ?: return "失败：手机无局域网 IP"
+
+            // 1. App 内嵌 broker 必须先跑起来
+            val broker = com.atlantz.debugassist.service.ServerRegistry.broker
+            if (broker.state.value != com.atlantz.debugassist.net.broker.BrokerState.RUNNING) {
+                if (!broker.start(1883)) {
+                    return "失败：App MQTT 服务端启动失败（端口 1883 被占用？）"
                 }
-
-                // 1. App 内嵌 broker 必须先跑起来
-                val broker = com.atlantz.debugassist.service.ServerRegistry.broker
-                if (broker.state.value != com.atlantz.debugassist.net.broker.BrokerState.RUNNING) {
-                    if (!broker.start(1883)) {
-                        _mqttRedirectState.value = "失败：App MQTT 服务端启动失败（端口 1883 被占用？）"
-                        return@launch
-                    }
-                    com.atlantz.debugassist.service.DebugServerService.start(ctx)
-                }
-                pairLog("App MQTT broker 已就绪 $phoneIp:1883")
-
-                // 2. 下载库 → 备份原配置 → 改 host/port
-                val local = File(ctx.cacheDir, "redirect_gateway.db")
-                ssh.fetchFile("/root/gateway.db", local)
-                val db = android.database.sqlite.SQLiteDatabase.openDatabase(
-                    local.path, null, android.database.sqlite.SQLiteDatabase.OPEN_READWRITE
-                )
-                if (settings.gwMqttBackup(ip).first().isEmpty()) {
-                    val backup = mutableMapOf<String, String>()
-                    db.rawQuery(
-                        "SELECT Key, Value FROM PluginConfInfo WHERE Key IN ('" +
-                            mqttConfigKeys.joinToString("','") + "')", null
-                    ).use { cur ->
-                        while (cur.moveToNext()) {
-                            val k = cur.getString(0) ?: continue
-                            val v = runCatching { cur.getString(1) }.getOrNull()
-                                ?: String(cur.getBlob(1), Charsets.UTF_8)
-                            backup[k] = v
-                        }
-                    }
-                    settings.saveGwMqttBackup(ip, backup)
-                    pairLog("原 MQTT 配置已备份（${backup.size} 项）")
-                }
-                db.execSQL(
-                    "UPDATE PluginConfInfo SET Value=? WHERE Key='p_mqtt_host'",
-                    arrayOf(phoneIp)
-                )
-                db.execSQL(
-                    "UPDATE PluginConfInfo SET Value='1883' WHERE Key='p_mqtt_port'"
-                )
-                db.close()
-
-                // 3. 上传覆盖 + DNS 劫持 + 重启（长连接不因 DNS 变化重连，必须重启）
-                pairLog("上传修改后的 gateway.db ...")
-                ssh.execWithStdin("cat > /root/gateway.db", local.readBytes())
-                hijackGatewayDns(phoneIp)
-                pairLog("重启 zigbee_bridge 使 KCPlugIn 断开重连（会短暂中断网关服务）...")
-                ssh.execCmd("/etc/init.d/zigbee_bridge restart")
-                delay(3000)
-
-                _mqttRedirectState.value =
-                    "已重定向到 App MQTT（$phoneIp:1883）。消息可在「MQTT 服务端」页查看。"
-                pairLog(_mqttRedirectState.value ?: "")
-                _mqttCurrentHost.value = phoneIp
-                _mqttBackupExists.value = true
-            } catch (e: Exception) {
-                _mqttRedirectState.value = "失败: ${e.message}"
-                pairLog("重定向失败: ${e.message}")
-            } finally {
-                _mqttRedirectBusy.value = false
+                com.atlantz.debugassist.service.DebugServerService.start(ctx)
             }
+            pairLog("App MQTT broker 已就绪 $phoneIp:1883")
+
+            // 2. 下载库 → 备份原配置 → 改 host/port
+            val local = File(ctx.cacheDir, "redirect_gateway.db")
+            ssh.fetchFile("/root/gateway.db", local)
+            val db = android.database.sqlite.SQLiteDatabase.openDatabase(
+                local.path, null, android.database.sqlite.SQLiteDatabase.OPEN_READWRITE
+            )
+            if (settings.gwMqttBackup(ip).first().isEmpty()) {
+                val backup = mutableMapOf<String, String>()
+                db.rawQuery(
+                    "SELECT Key, Value FROM PluginConfInfo WHERE Key IN ('" +
+                        mqttConfigKeys.joinToString("','") + "')", null
+                ).use { cur ->
+                    while (cur.moveToNext()) {
+                        val k = cur.getString(0) ?: continue
+                        val v = runCatching { cur.getString(1) }.getOrNull()
+                            ?: String(cur.getBlob(1), Charsets.UTF_8)
+                        backup[k] = v
+                    }
+                }
+                settings.saveGwMqttBackup(ip, backup)
+                pairLog("原 MQTT 配置已备份（${backup.size} 项）")
+            }
+            db.execSQL(
+                "UPDATE PluginConfInfo SET Value=? WHERE Key='p_mqtt_host'",
+                arrayOf(phoneIp)
+            )
+            db.execSQL(
+                "UPDATE PluginConfInfo SET Value='1883' WHERE Key='p_mqtt_port'"
+            )
+            db.close()
+
+            // 3. 上传覆盖 + DNS 劫持 + 重启（长连接不因 DNS 变化重连，必须重启）
+            pairLog("上传修改后的 gateway.db ...")
+            ssh.execWithStdin("cat > /root/gateway.db", local.readBytes())
+            hijackGatewayDns(phoneIp)
+            pairLog("重启 zigbee_bridge 使 KCPlugIn 断开重连（会短暂中断网关服务）...")
+            ssh.execCmd("/etc/init.d/zigbee_bridge restart")
+            delay(3000)
+
+            _mqttCurrentHost.value = phoneIp
+            _mqttBackupExists.value = true
+            com.atlantz.debugassist.net.gateway.MqttHijackRegistry.mark(
+                ip, type, "$phoneIp:1883"
+            ) { zigbeeRestoreNow() }
+            pairLog("已重定向到 App MQTT（$phoneIp:1883）")
+            return "已重定向到 App MQTT（$phoneIp:1883）。消息可在「MQTT 服务端」页查看。"
+        } catch (e: Exception) {
+            pairLog("重定向失败: ${e.message}")
+            return "失败: ${e.message}"
         }
     }
 
@@ -1512,43 +1535,45 @@ class GatewayDetailViewModel(
     fun restoreMqttConfig() {
         viewModelScope.launch {
             _mqttRedirectBusy.value = true
-            try {
-                val backup = settings.gwMqttBackup(ip).first()
-                if (backup.isEmpty()) {
-                    _mqttRedirectState.value = "没有备份，无法恢复"
-                    return@launch
+            _mqttRedirectState.value = zigbeeRestoreNow()
+            _mqttRedirectBusy.value = false
+        }
+    }
+
+    /** zigbee 恢复核心：还原 gateway.db 备份 + 解除 DNS 劫持 + 重启。返回结果描述。 */
+    private suspend fun zigbeeRestoreNow(): String {
+        try {
+            val backup = settings.gwMqttBackup(ip).first()
+            if (backup.isEmpty()) return "没有备份，无法恢复"
+            val ctx = DebugAssistApp.get()
+            val local = File(ctx.cacheDir, "restore_gateway.db")
+            ssh.fetchFile("/root/gateway.db", local)
+            val db = android.database.sqlite.SQLiteDatabase.openDatabase(
+                local.path, null, android.database.sqlite.SQLiteDatabase.OPEN_READWRITE
+            )
+            backup.forEach { (key, value) ->
+                if (key in mqttConfigKeys) {
+                    db.execSQL(
+                        "UPDATE PluginConfInfo SET Value=? WHERE Key=?",
+                        arrayOf(value, key)
+                    )
                 }
-                val ctx = DebugAssistApp.get()
-                val local = File(ctx.cacheDir, "restore_gateway.db")
-                ssh.fetchFile("/root/gateway.db", local)
-                val db = android.database.sqlite.SQLiteDatabase.openDatabase(
-                    local.path, null, android.database.sqlite.SQLiteDatabase.OPEN_READWRITE
-                )
-                backup.forEach { (key, value) ->
-                    if (key in mqttConfigKeys) {
-                        db.execSQL(
-                            "UPDATE PluginConfInfo SET Value=? WHERE Key=?",
-                            arrayOf(value, key)
-                        )
-                    }
-                }
-                db.close()
-                ssh.execWithStdin("cat > /root/gateway.db", local.readBytes())
-                pairLog("解除 DNS 劫持，恢复原始 MQTT 配置，重启 zigbee_bridge ...")
-                unhijackGatewayDns(
-                    com.atlantz.debugassist.util.NetUtil.localIpv4Addresses().firstOrNull() ?: ""
-                )
-                ssh.execCmd("/etc/init.d/zigbee_bridge restart")
-                delay(3000)
-                _mqttRedirectState.value = "已恢复原始 MQTT 配置（云端连接信息）"
-                pairLog(_mqttRedirectState.value ?: "")
-                checkMqttRedirectState()
-            } catch (e: Exception) {
-                _mqttRedirectState.value = "恢复失败: ${e.message}"
-                pairLog("恢复失败: ${e.message}")
-            } finally {
-                _mqttRedirectBusy.value = false
             }
+            db.close()
+            ssh.execWithStdin("cat > /root/gateway.db", local.readBytes())
+            pairLog("解除 DNS 劫持，恢复原始 MQTT 配置，重启 zigbee_bridge ...")
+            unhijackGatewayDns(
+                com.atlantz.debugassist.util.NetUtil.localIpv4Addresses().firstOrNull() ?: ""
+            )
+            ssh.execCmd("/etc/init.d/zigbee_bridge restart")
+            delay(3000)
+            checkMqttRedirectState()
+            com.atlantz.debugassist.net.gateway.MqttHijackRegistry.unmark(ip)
+            pairLog("已恢复原始 MQTT 配置（云端连接信息）")
+            return "已恢复原始 MQTT 配置（云端连接信息）"
+        } catch (e: Exception) {
+            pairLog("恢复失败: ${e.message}")
+            return "恢复失败: ${e.message}"
         }
     }
 

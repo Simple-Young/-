@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.atlantz.debugassist.net.broker.BrokerState
 import com.atlantz.debugassist.util.NetUtil
+import kotlinx.coroutines.launch
 
 @Composable
 fun BrokerScreen(vm: BrokerViewModel = viewModel(factory = BrokerViewModel.Factory())) {
@@ -88,6 +89,9 @@ fun BrokerScreen(vm: BrokerViewModel = viewModel(factory = BrokerViewModel.Facto
             }
         }
 
+        // -------- 网关 MQTT 劫持（重定向到 App broker）集中管理 --------
+        GatewayHijackCard()
+
         // -------- connected clients --------
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -128,3 +132,96 @@ fun BrokerScreen(vm: BrokerViewModel = viewModel(factory = BrokerViewModel.Facto
         }
     }
 }
+
+/** 网关 MQTT 劫持集中管理：显示已劫持网关 + 已连接网关的劫持入口。 */
+@Composable
+private fun GatewayHijackCard() {
+    val hijacked by com.atlantz.debugassist.net.gateway.MqttHijackRegistry.hijacked.collectAsState()
+    val sessions by com.atlantz.debugassist.net.gateway.GatewaySessionRegistry.sessions.collectAsState()
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var status by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
+
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("网关 MQTT 劫持", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "把网关的云端 MQTT 重定向到本 App 的 MQTT 服务端（zigbee：DNS 劫持 + gateway.db；" +
+                    "PLC：mqtt.info）。劫持后网关消息可在下方查看；调试完请恢复。",
+                style = MaterialTheme.typography.labelSmall,
+            )
+
+            if (hijacked.isNotEmpty()) {
+                Text("已劫持网关 (${hijacked.size})", style = MaterialTheme.typography.titleSmall)
+                hijacked.forEach { h ->
+                    val typeLabel = when (h.type) {
+                        com.atlantz.debugassist.net.scan.GwType.ZIGBEE -> "zigbee"
+                        com.atlantz.debugassist.net.scan.GwType.PLC -> "plc"
+                        com.atlantz.debugassist.net.scan.GwType.GENERIC -> "设备"
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                    ) {
+                        Column {
+                            Text(
+                                "${h.ip}（$typeLabel）",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontFamily = FontFamily.Monospace,
+                            )
+                            Text(
+                                "→ ${h.target} · ${h.time}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                scope.launch {
+                                    status = h.restore()
+                                }
+                            },
+                        ) { Text("恢复") }
+                    }
+                }
+            } else {
+                Text("（暂无被劫持的网关）", style = MaterialTheme.typography.labelSmall)
+            }
+
+            val toHijack = sessions.filter {
+                it.type != com.atlantz.debugassist.net.scan.GwType.GENERIC &&
+                    !com.atlantz.debugassist.net.gateway.MqttHijackRegistry.isHijacked(it.ip)
+            }
+            if (toHijack.isNotEmpty()) {
+                Text("可劫持网关", style = MaterialTheme.typography.titleSmall)
+                toHijack.forEach { s ->
+                    val typeLabel = when (s.type) {
+                        com.atlantz.debugassist.net.scan.GwType.ZIGBEE -> "zigbee"
+                        com.atlantz.debugassist.net.scan.GwType.PLC -> "plc"
+                        else -> "设备"
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                    ) {
+                        Text("${s.ip}（$typeLabel）", style = MaterialTheme.typography.bodySmall)
+                        Button(
+                            onClick = {
+                                scope.launch {
+                                    status = s.applyHijack?.invoke() ?: "该网关未打开过工具页"
+                                }
+                            },
+                        ) { Text("劫持") }
+                    }
+                }
+            }
+
+            status?.let {
+                Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+            }
+        }
+    }
+}
+
+

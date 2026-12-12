@@ -1078,9 +1078,11 @@ private fun PairingTab(vm: GatewayDetailViewModel) {
         // MQTT 组网（本地 broker 下发 + 上报监听）
         MqttPairingCard(vm)
 
-        // 网关 MQTT 重定向（仅 zigbee 中枢网关）
         if (vm.type == com.atlantz.debugassist.net.scan.GwType.ZIGBEE) {
-            MqttRedirectCard(vm)
+            Text(
+                "提示：网关 MQTT 劫持（DNS 劫持到 App broker）已移至「MQTT 服务端」页集中管理。",
+                style = MaterialTheme.typography.labelSmall,
+            )
         }
 
         if (logs.isNotEmpty()) {
@@ -1127,34 +1129,13 @@ private fun PlcPairingTab(vm: GatewayDetailViewModel) {
             style = MaterialTheme.typography.bodySmall,
         )
 
-        // 第一步：重定向网关 MQTT 到 App broker
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("第 1 步：重定向网关 MQTT 到 App", style = MaterialTheme.typography.titleSmall)
-                Text(
-                    "修改网关 /customer/jinyun/mqtt.info 的 host 为手机 IP（自动备份）并重启 plcp_run，" +
-                        "网关将连入 App 的 MQTT 服务端（1883）。",
-                    style = MaterialTheme.typography.labelSmall,
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = { vm.redirectPlcMqttToApp() },
-                        enabled = !redirectBusy,
-                    ) { Text("一键重定向") }
-                    OutlinedButton(
-                        onClick = { vm.restorePlcMqtt() },
-                        enabled = !redirectBusy,
-                    ) { Text("恢复云端") }
-                }
-                redirectState?.let {
-                    Text(
-                        it,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                }
-            }
-        }
+        // 劫持入口已移至「MQTT 服务端」页
+        Text(
+            "第 1 步：请先到「MQTT 服务端」页对该网关执行「劫持」（重定向到 App broker）。" +
+                (redirectState?.let { "\n状态：$it" } ?: ""),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.primary,
+        )
 
         // 第二步：经本地 broker 下发组网命令
         Card(modifier = Modifier.fillMaxWidth()) {
