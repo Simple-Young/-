@@ -90,6 +90,23 @@ fun MqttClientScreen(vm: MqttClientViewModel = viewModel(factory = MqttClientVie
     val subOptions = (listOf("#") + gatewayTopics + seenTopics).distinct()
     val pubOptions = (gatewayTopics + seenTopics).distinct()
 
+    // 消息筛选：按 topic 中的 MAC / payload 中的 code
+    var filterMac by rememberSaveable { mutableStateOf("") }
+    var filterCode by rememberSaveable { mutableStateOf("") }
+    fun macOf(t: String) = t.split("/").getOrNull(2) ?: ""
+    fun codesOf(p: String): List<String> = runCatching {
+        val arr = org.json.JSONObject(p).optJSONArray("data") ?: return@runCatching emptyList()
+        (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.optString("code")?.takeIf { c -> c.isNotBlank() } }
+    }.getOrDefault(emptyList())
+    val macOptions = remember(messages) { messages.map { macOf(it.topic) }.filter { it.isNotBlank() }.distinct() }
+    val codeOptions = remember(messages) { messages.flatMap { codesOf(it.payload) }.distinct() }
+    val filteredMessages = remember(messages, filterMac, filterCode) {
+        messages.filter { m ->
+            (filterMac.isBlank() || macOf(m.topic) == filterMac) &&
+                (filterCode.isBlank() || codesOf(m.payload).contains(filterCode))
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -271,11 +288,33 @@ fun MqttClientScreen(vm: MqttClientViewModel = viewModel(factory = MqttClientVie
         // -------- messages --------
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("消息", style = MaterialTheme.typography.titleMedium)
-                if (messages.isEmpty()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FilterDropdown(
+                        label = "按 MAC 筛选",
+                        selected = filterMac.ifBlank { "全部" },
+                        options = macOptions,
+                        onSelect = { filterMac = it },
+                        modifier = Modifier.weight(1f),
+                    )
+                    FilterDropdown(
+                        label = "按 Code 筛选",
+                        selected = filterCode.ifBlank { "全部" },
+                        options = codeOptions,
+                        onSelect = { filterCode = it },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Text(
+                    "消息（显示 ${filteredMessages.size}/${messages.size}）",
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                if (filteredMessages.isEmpty()) {
                     Text("（暂无消息）", style = MaterialTheme.typography.labelSmall)
                 }
-                messages.takeLast(30).reversed().forEach { m ->
+                filteredMessages.takeLast(30).reversed().forEach { m ->
                     MessageRow(m)
                 }
             }
@@ -326,6 +365,48 @@ private fun TopicDropdown(
                         onValueChange(opt)
                         expanded = false
                     },
+                )
+            }
+        }
+    }
+}
+
+/** 只读下拉（消息筛选用）：首项“全部”表示不过滤。 */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun FilterDropdown(
+    label: String,
+    selected: String,
+    options: List<String>,
+    onSelect: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var expanded by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    ExposedDropdownMenuBox(
+        expanded = expanded,
+        onExpandedChange = { expanded = it },
+        modifier = modifier,
+    ) {
+        androidx.compose.material3.OutlinedTextField(
+            value = selected,
+            onValueChange = {},
+            readOnly = true,
+            label = { Text(label) },
+            singleLine = true,
+            modifier = Modifier
+                .menuAnchor(androidx.compose.material3.MenuAnchorType.PrimaryNotEditable)
+                .fillMaxWidth(),
+            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
+        )
+        ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            DropdownMenuItem(
+                text = { Text("全部", style = MaterialTheme.typography.bodySmall) },
+                onClick = { onSelect(""); expanded = false },
+            )
+            options.forEach { opt ->
+                DropdownMenuItem(
+                    text = { Text(opt, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.labelSmall) },
+                    onClick = { onSelect(opt); expanded = false },
                 )
             }
         }
