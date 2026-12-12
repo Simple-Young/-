@@ -239,105 +239,153 @@ class GatewayDetailViewModel(
     private val _plcDevices = MutableStateFlow<List<PlcDeviceCard>>(emptyList())
     val plcDevices: StateFlow<List<PlcDeviceCard>> = _plcDevices
 
+    data class PlcWifiInfo(
+        val ssid: String,
+        val wifiIp: String,
+        val wifiMac: String,
+        val ethIp: String,
+        val ethMac: String,
+    )
+
+    private val _plcWifi = MutableStateFlow<PlcWifiInfo?>(null)
+    val plcWifi: StateFlow<PlcWifiInfo?> = _plcWifi
+
     private val _plcInfoLoading = MutableStateFlow(false)
     val plcInfoLoading: StateFlow<Boolean> = _plcInfoLoading
 
     private val _plcInfoError = MutableStateFlow<String?>(null)
     val plcInfoError: StateFlow<String?> = _plcInfoError
 
-    /** 加载 PLC 网关信息：版本/型号/MQTT 连接信息（telnet）+ 子设备（TFTP 拉 lme_devices.db）。 */
+    /** 加载 PLC 网关信息：单次 telnet 会话批量拉取全部文件，本地再分析。 */
     fun loadPlcGatewayInfo() {
         viewModelScope.launch {
             _plcInfoLoading.value = true
             _plcInfoError.value = null
             try {
-                // 走已验证可靠的交互终端通道（oneShotExec 对 PLC 输出易错位）
-                fun extractJson(lines: List<String>?): String? {
-                    val text = lines?.joinToString("\n") ?: return null
-                    val st = text.indexOf("{"); val en = text.lastIndexOf("}")
-                    return if (st >= 0 && en > st) text.substring(st, en + 1) else null
-                }
-                val version = plcExecViaTerminal("grep -aom1 'LME_V[0-9.]*' /customer/jinyun/plcp_run")
-                    ?.firstOrNull { it.contains("LME_V") && !it.contains("grep") }
-                    ?.let { Regex("LME_V[0-9.]+").find(it)?.value } ?: "未知"
-                val mqttRaw = plcExecViaTerminal("cat /customer/jinyun/mqtt.info")
-                val productRaw = plcExecViaTerminal("cat /customer/jinyun/product.info")
-                val mqttInfoJson = extractJson(mqttRaw) ?: run {
-                    _plcInfoError.value = "mqtt.info 原始输出: ${mqttRaw ?: "null"}"
-                    "{}"
-                }
-                val productJson = extractJson(productRaw) ?: "{}"
-
-                var mqttHost = ""; var mqttPort = ""; var mqttUser = ""
-                var mqttPass = ""; var mqttClientId = ""
-                runCatching {
-                    val o = org.json.JSONObject(mqttInfoJson)
-                    mqttHost = o.optString("host"); mqttPort = o.optString("port")
-                    mqttUser = o.optString("username"); mqttPass = o.optString("password")
-                    mqttClientId = o.optString("clientId")
-                }
-                var model = ""; var vendor = ""
-                runCatching {
-                    val o = org.json.JSONObject(productJson)
-                    model = o.optString("modelCode"); vendor = o.optString("vendorCode")
-                }
-
-                // 子设备：TFTP 拉 lme_devices.db → devices_info + state_info
+                stopPlcLogStream()
+                val phoneIp = com.atlantz.debugassist.util.NetUtil.localIpv4Addresses().firstOrNull()
+                    ?: throw IllegalStateException("手机无局域网 IP")
                 val ctx = DebugAssistApp.get()
-                val local = File(ctx.cacheDir, "plc_lme_devices.db")
-                gwFetchFile("/customer/jinyun/data/lme_devices.db", local)
-                val devices = mutableListOf<PlcDeviceCard>()
-                val states = mutableMapOf<String, String>()
-                android.database.sqlite.SQLiteDatabase.openDatabase(
-                    local.path, null, android.database.sqlite.SQLiteDatabase.OPEN_READONLY
-                ).use { db ->
-                    // 运行中库的快照可能局部损坏，逐表容错（尽量展示可用数据）
-                    runCatching {
-                        db.rawQuery("SELECT mac, data FROM state_info", null).use { cur ->
-                            while (cur.moveToNext()) {
-                                cur.getString(0)?.let { states[it] = cur.getString(1) ?: "" }
-                            }
-                        }
-                    }
-                    runCatching {
-                        db.rawQuery(
-                            "SELECT mac, pid, cloud_type, name, room FROM devices_info ORDER BY mac", null
-                        ).use { cur ->
-                            while (cur.moveToNext()) {
-                                val mac = cur.getString(0) ?: continue
-                                devices.add(
-                                    PlcDeviceCard(
-                                        name = cur.getString(3) ?: mac,
-                                        mac = mac,
-                                        model = cur.getString(2) ?: "",
-                                        room = cur.getString(4) ?: "",
-                                        state = states[mac] ?: "",
-                                    )
-                                )
-                            }
-                        }
-                    }.onFailure {
-                        if (devices.isEmpty()) throw it
-                    }
-                }
+                val recvDir = File(ctx.cacheDir, "tftp_recv").apply { mkdirs() }
+                recvDir.listFiles()?.forEach { it.delete() }
 
-                _plcInfo.value = PlcGatewayInfo(
-                    version = version,
-                    model = model,
-                    vendor = vendor,
-                    mqttHost = mqttHost,
-                    mqttPort = mqttPort,
-                    mqttUser = mqttUser,
-                    mqttPass = mqttPass,
-                    mqttClientId = mqttClientId,
-                    mosquittoLines = emptyList(),
-                )
-                _plcDevices.value = devices
+                // App 侧 TFTP 服务器先就绪（临时端口）
+                val server = com.atlantz.debugassist.net.tftp.SimpleTftpServer(recvDir, 0)
+                if (!server.start()) throw IllegalStateException("临时 TFTP 服务器启动失败")
+                var dbOk = false
+                try {
+                    val tftpPort = server.localPort
+                    val cred = settings.deviceCred(ip).first()
+                        ?: SettingsRepository.DeviceCred(ip, defaultUser(), defaultPassword())
+
+                    // 单会话批量：版本 / mqtt.info / product.info / WiFi / 数据库快照推送
+                    val batch = listOf(
+                        "echo __V__; grep -aom1 'LME_V[0-9.]*' /customer/jinyun/plcp_run; echo __VE__",
+                        "echo __M__; cat /customer/jinyun/mqtt.info; echo __ME__",
+                        "echo __P__; cat /customer/jinyun/product.info; echo __PE__",
+                        "echo __W__; grep -E 'ssid=' /customer/jinyun/wifi/wpa_supplicant.conf; " +
+                            "ifconfig wlan0 2>/dev/null | head -2; ifconfig eth0 2>/dev/null | head -2; echo __WE__",
+                        "cp /customer/jinyun/data/lme_devices.db /tmp/gw_snap.db 2>/dev/null; " +
+                            "tftp -p -l /tmp/gw_snap.db $phoneIp $tftpPort; echo __DE__",
+                    )
+                    val all = com.atlantz.debugassist.net.telnet.TelnetSessionManager.oneShotBatch(
+                        ip, telnetPort(), cred.user, cred.password, batch,
+                        collectMs = 15000,
+                    ) ?: throw IllegalStateException("Telnet 会话失败")
+                    val text = com.atlantz.debugassist.util.AnsiStripper.strip(all).replace("\r", "")
+                    File(ctx.cacheDir, "batch_raw.txt").writeText(text)
+                    android.util.Log.i("PLC_DB", "batch raw len=${text.length}")
+
+                    fun section(start: String, end: String): String =
+                        text.substringAfter(start, "").substringBefore(end).trim()
+
+                    // 版本
+                    _plcInfo.value = PlcGatewayInfo(
+                        version = Regex("LME_V[0-9.]+").find(section("__V__", "__VE__"))?.value ?: "未知",
+                        model = Regex("\"modelCode\":\"([^\"]+)\"").find(section("__P__", "__PE__"))
+                            ?.groupValues?.get(1) ?: "",
+                        vendor = Regex("\"vendorCode\":\"([^\"]+)\"").find(section("__P__", "__PE__"))
+                            ?.groupValues?.get(1) ?: "",
+                        mqttHost = Regex("\"host\":\"([^\"]+)\"").find(section("__M__", "__ME__"))
+                            ?.groupValues?.get(1) ?: "",
+                        mqttPort = Regex("\"port\":([0-9]+)").find(section("__M__", "__ME__"))
+                            ?.groupValues?.get(1) ?: "",
+                        mqttUser = Regex("\"username\":\"([^\"]+)\"").find(section("__M__", "__ME__"))
+                            ?.groupValues?.get(1) ?: "",
+                        mqttPass = Regex("\"password\":\"([^\"]+)\"").find(section("__M__", "__ME__"))
+                            ?.groupValues?.get(1) ?: "",
+                        mqttClientId = Regex("\"clientId\":\"([^\"]+)\"").find(section("__M__", "__ME__"))
+                            ?.groupValues?.get(1) ?: "",
+                        mosquittoLines = emptyList(),
+                    )
+
+                    // WiFi：SSID + 双网口 IP/MAC
+                    val w = section("__W__", "__WE__")
+                    runCatching {
+                        val ssid = Regex("ssid=\"([^\"]+)\"").find(w)?.groupValues?.get(1) ?: ""
+                        val wifiIp = Regex("wlan0[\\s\\S]*?inet addr:([0-9.]+)").find(w)?.groupValues?.get(1) ?: ""
+                        val wifiMac = Regex("wlan0[\\s\\S]*?HWaddr ([0-9A-F:]+)").find(w)?.groupValues?.get(1) ?: ""
+                        val ethIp = Regex("eth0[\\s\\S]*?inet addr:([0-9.]+)").find(w)?.groupValues?.get(1) ?: ""
+                        val ethMac = Regex("eth0[\\s\\S]*?HWaddr ([0-9A-F:]+)").find(w)?.groupValues?.get(1) ?: ""
+                        _plcWifi.value = PlcWifiInfo(ssid, wifiIp, wifiMac, ethIp, ethMac)
+                    }
+
+                    // 数据库快照（网关 tftp 推送到手机）
+                    val expected = File(recvDir, "gw_snap.db")
+                    val deadline = System.currentTimeMillis() + 15_000
+                    while (System.currentTimeMillis() < deadline && !dbOk) {
+                        if (expected.exists() && expected.length() > 0) {
+                            dbOk = true
+                            enrichPlcDevicesFromDb(expected)
+                        }
+                        delay(500)
+                    }
+                    if (!dbOk) pairLog("数据库快照未推送（设备列表暂缺）")
+                } finally {
+                    server.stop()
+                }
             } catch (e: Exception) {
                 _plcInfoError.value = "获取失败: ${e.message}"
             } finally {
                 _plcInfoLoading.value = false
             }
+        }
+    }
+
+    private suspend fun enrichPlcDevicesFromDb(snapshot: File) {
+        runCatching {
+            val devices = mutableListOf<PlcDeviceCard>()
+            val states = mutableMapOf<String, String>()
+            android.database.sqlite.SQLiteDatabase.openDatabase(
+                snapshot.path, null, android.database.sqlite.SQLiteDatabase.OPEN_READONLY
+            ).use { db ->
+                runCatching {
+                    db.rawQuery("SELECT mac, data FROM state_info", null).use { cur ->
+                        while (cur.moveToNext()) {
+                            cur.getString(0)?.let { states[it] = cur.getString(1) ?: "" }
+                        }
+                    }
+                }
+                runCatching {
+                    db.rawQuery(
+                        "SELECT mac, pid, cloud_type, name, room FROM devices_info ORDER BY mac", null
+                    ).use { cur ->
+                        while (cur.moveToNext()) {
+                            val mac = cur.getString(0) ?: continue
+                            devices.add(
+                                PlcDeviceCard(
+                                    name = cur.getString(3) ?: mac,
+                                    mac = mac,
+                                    model = cur.getString(2) ?: "",
+                                    room = cur.getString(4) ?: "",
+                                    state = states[mac] ?: "",
+                                )
+                            )
+                        }
+                    }
+                }.onFailure { if (devices.isEmpty()) throw it }
+            }
+            _plcDevices.value = devices
         }
     }
 

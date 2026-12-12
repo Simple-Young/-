@@ -239,6 +239,60 @@ class TelnetSessionManager {
                 }
             }.getOrNull()
         }
+
+        /**
+         * 单会话批量执行：登录一次，依次发送多条命令，收集全部输出后登出。
+         * 命令应自带标记（echo __X__ ... echo __X_END__）供调用方切分。
+         */
+        suspend fun oneShotBatch(
+            host: String,
+            port: Int,
+            user: String,
+            pass: String,
+            commands: List<String>,
+            collectMs: Long = 12000,
+        ): String? = withContext(Dispatchers.IO) {
+            runCatching {
+                val c = TelnetClient()
+                c.setConnectTimeout(5000)
+                c.connect(host, port)
+                try {
+                    val ins = c.inputStream
+                    val out = c.outputStream
+
+                    fun drain(ms: Long): String {
+                        val buf = StringBuilder()
+                        val deadline = System.currentTimeMillis() + ms
+                        while (System.currentTimeMillis() < deadline) {
+                            if (ins.available() > 0) {
+                                val b = ins.read()
+                                if (b < 0) break
+                                buf.append(b.toChar())
+                            } else {
+                                Thread.sleep(30)
+                            }
+                        }
+                        return AnsiStripper.strip(buf.toString())
+                    }
+
+                    // 盲发节奏登录（真机验证可靠的时序）
+                    drain(1500) // banner / login prompt
+                    out.write((user + "\n").toByteArray()); out.flush()
+                    drain(1500)
+                    out.write((pass + "\n").toByteArray()); out.flush()
+                    drain(2000) // shell prompt
+                    commands.forEach { cmd ->
+                        out.write((cmd + "\n").toByteArray()); out.flush()
+                        Thread.sleep(150) // 命令间稍作间隔
+                    }
+                    drain(collectMs)
+                    out.write("exit\n".toByteArray()); out.flush()
+                    drain(500)
+                } finally {
+                    runCatching { c.disconnect() }
+                }
+            }.getOrNull()
+        }
     }
 }
 
