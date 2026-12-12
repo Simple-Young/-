@@ -378,6 +378,7 @@ private fun WebTab(vm: GatewayDetailViewModel) {
     val loading by vm.overviewLoading.collectAsState()
     val registry = com.atlantz.debugassist.net.gateway.GatewaySessionRegistry
     val clientIds by registry.clientIds.collectAsState()
+    val models by registry.models.collectAsState()
     val versions by registry.versions.collectAsState()
     var otaTarget by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<OtaTarget?>(null) }
     val gatewayMacZ = clientIds[vm.ip] ?: ""
