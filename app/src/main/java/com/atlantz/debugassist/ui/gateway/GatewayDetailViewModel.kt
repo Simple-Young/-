@@ -278,55 +278,45 @@ class GatewayDetailViewModel(
                     val cred = settings.deviceCred(ip).first()
                         ?: SettingsRepository.DeviceCred(ip, defaultUser(), defaultPassword())
 
-                    // 单会话批量：版本 / mqtt.info / product.info / WiFi / 数据库快照推送
-                    val batch = listOf(
-                        "echo __V__; grep -aom1 'LME_V[0-9.]*' /customer/jinyun/plcp_run; echo __VE__",
-                        "echo __M__; cat /customer/jinyun/mqtt.info; echo __ME__",
-                        "echo __P__; cat /customer/jinyun/product.info; echo __PE__",
-                        "echo __W__; grep -E 'ssid=' /customer/jinyun/wifi/wpa_supplicant.conf; " +
-                            "ifconfig wlan0 2>/dev/null | head -2; ifconfig eth0 2>/dev/null | head -2; echo __WE__",
-                        "cp /customer/jinyun/data/lme_devices.db /tmp/gw_snap.db 2>/dev/null; " +
-                            "tftp -p -l /tmp/gw_snap.db $phoneIp $tftpPort; echo __DE__",
-                    )
-                    val all = com.atlantz.debugassist.net.telnet.TelnetSessionManager.oneShotBatch(
-                        ip, telnetPort(), cred.user, cred.password, batch,
-                        collectMs = 15000,
-                    ) ?: throw IllegalStateException("Telnet 会话失败")
-                    val text = com.atlantz.debugassist.util.AnsiStripper.strip(all).replace("\r", "")
-                    File(ctx.cacheDir, "batch_raw.txt").writeText(text)
-                    android.util.Log.i("PLC_DB", "batch raw len=${text.length}")
+                    // 逐条经交互终端读取（oneShot 新会话对该设备文本回传不可靠）
+                    suspend fun termOut(command: String, waitMs: Long = 2500): String {
+                        val before = telnet.lines.value.size
+                        telnet.send(command)
+                        delay(waitMs)
+                        return telnet.lines.value.drop(before).joinToString("\n") { it.text }
+                    }
+                    fun jf(raw: String, field: String): String =
+                        Regex("\"$field\":\"([^\"]+)\"").find(raw)?.groupValues?.get(1) ?: ""
 
-                    fun section(start: String, end: String): String =
-                        text.substringAfter(start, "").substringBefore(end).trim()
+                    val verOut = termOut("grep -aom1 'LME_V[0-9.]*' /customer/jinyun/plcp_run")
+                    val version = verOut.lines()
+                        .filter { it.contains("LME_V") && !it.contains("grep") }
+                        .firstNotNullOfOrNull { Regex("LME_V[0-9.]+").find(it)?.value } ?: "未知"
 
-                    // 版本
+                    val mqttRaw = termOut("cat /customer/jinyun/mqtt.info")
+                    val productRaw = termOut("cat /customer/jinyun/product.info")
+
                     _plcInfo.value = PlcGatewayInfo(
-                        version = Regex("LME_V[0-9.]+").find(section("__V__", "__VE__"))?.value ?: "未知",
-                        model = Regex("\"modelCode\":\"([^\"]+)\"").find(section("__P__", "__PE__"))
-                            ?.groupValues?.get(1) ?: "",
-                        vendor = Regex("\"vendorCode\":\"([^\"]+)\"").find(section("__P__", "__PE__"))
-                            ?.groupValues?.get(1) ?: "",
-                        mqttHost = Regex("\"host\":\"([^\"]+)\"").find(section("__M__", "__ME__"))
-                            ?.groupValues?.get(1) ?: "",
-                        mqttPort = Regex("\"port\":([0-9]+)").find(section("__M__", "__ME__"))
-                            ?.groupValues?.get(1) ?: "",
-                        mqttUser = Regex("\"username\":\"([^\"]+)\"").find(section("__M__", "__ME__"))
-                            ?.groupValues?.get(1) ?: "",
-                        mqttPass = Regex("\"password\":\"([^\"]+)\"").find(section("__M__", "__ME__"))
-                            ?.groupValues?.get(1) ?: "",
-                        mqttClientId = Regex("\"clientId\":\"([^\"]+)\"").find(section("__M__", "__ME__"))
-                            ?.groupValues?.get(1) ?: "",
+                        version = version,
+                        model = jf(productRaw, "modelCode"),
+                        vendor = jf(productRaw, "vendorCode"),
+                        mqttHost = jf(mqttRaw, "host"),
+                        mqttPort = jf(mqttRaw, "port"),
+                        mqttUser = jf(mqttRaw, "username"),
+                        mqttPass = jf(mqttRaw, "password"),
+                        mqttClientId = jf(mqttRaw, "clientId"),
                         mosquittoLines = emptyList(),
                     )
 
                     // WiFi：SSID + 双网口 IP/MAC
-                    val w = section("__W__", "__WE__")
+                    val wifiRaw = termOut("grep -E 'ssid=' /customer/jinyun/wifi/wpa_supplicant.conf; " +
+                        "ifconfig wlan0 2>/dev/null | head -2; ifconfig eth0 2>/dev/null | head -2")
                     runCatching {
-                        val ssid = Regex("ssid=\"([^\"]+)\"").find(w)?.groupValues?.get(1) ?: ""
-                        val wifiIp = Regex("wlan0[\\s\\S]*?inet addr:([0-9.]+)").find(w)?.groupValues?.get(1) ?: ""
-                        val wifiMac = Regex("wlan0[\\s\\S]*?HWaddr ([0-9A-F:]+)").find(w)?.groupValues?.get(1) ?: ""
-                        val ethIp = Regex("eth0[\\s\\S]*?inet addr:([0-9.]+)").find(w)?.groupValues?.get(1) ?: ""
-                        val ethMac = Regex("eth0[\\s\\S]*?HWaddr ([0-9A-F:]+)").find(w)?.groupValues?.get(1) ?: ""
+                        val ssid = Regex("ssid=\"([^\"]+)\"").find(wifiRaw)?.groupValues?.get(1) ?: ""
+                        val wifiIp = Regex("wlan0[\\s\\S]*?inet addr:([0-9.]+)").find(wifiRaw)?.groupValues?.get(1) ?: ""
+                        val wifiMac = Regex("wlan0[\\s\\S]*?HWaddr ([0-9A-F:]+)").find(wifiRaw)?.groupValues?.get(1) ?: ""
+                        val ethIp = Regex("eth0[\\s\\S]*?inet addr:([0-9.]+)").find(wifiRaw)?.groupValues?.get(1) ?: ""
+                        val ethMac = Regex("eth0[\\s\\S]*?HWaddr ([0-9A-F:]+)").find(wifiRaw)?.groupValues?.get(1) ?: ""
                         _plcWifi.value = PlcWifiInfo(ssid, wifiIp, wifiMac, ethIp, ethMac)
                     }
 

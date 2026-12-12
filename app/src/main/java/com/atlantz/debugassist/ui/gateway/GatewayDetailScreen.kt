@@ -869,7 +869,10 @@ private fun PlcInfoTab(vm: GatewayDetailViewModel) {
     val loading by vm.plcInfoLoading.collectAsState()
     val error by vm.plcInfoError.collectAsState()
 
-    androidx.compose.runtime.LaunchedEffect(Unit) { vm.loadPlcGatewayInfo() }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        vm.connectTerminal()       // 自动连接并完成 telnet 登录
+        vm.loadPlcGatewayInfo()    // 随后拉取网关信息（内部等待登录完成）
+    }
 
     Column(
         modifier = Modifier
