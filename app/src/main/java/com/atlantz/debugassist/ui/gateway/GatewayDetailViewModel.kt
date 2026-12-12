@@ -84,6 +84,8 @@ class GatewayDetailViewModel(
             _overviewLoading.value = true
             _overviewError.value = null
             try {
+                // 插件 MQTT 连接信息与设备元数据需 SSH 拉 gateway.db
+                if (type != GwType.PLC) ensureTerminal()
                 _overview.value = api.fetchOverview()
                 enrichDevicesFromDb()
             } catch (e: Exception) {
