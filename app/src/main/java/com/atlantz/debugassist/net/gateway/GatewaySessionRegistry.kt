@@ -5,6 +5,8 @@ import com.atlantz.debugassist.net.ssh.SshSessionManager
 import com.atlantz.debugassist.net.telnet.TelnetSessionManager
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -56,6 +58,55 @@ object GatewayInfoCache {
     var plcWifi: Any? = null        // GatewayDetailViewModel.PlcWifiInfo
     var plcDevices: List<Any> = emptyList() // List<PlcDeviceCard>
     var overview: Any? = null       // net.gateway.GatewayOverview
+}
+
+/**
+ * 扫描页点击设备：注册到侧边栏并自动连接（PLC telnet 自动登录 / zigbee SSH）。
+ * 连接保持与会话同生命周期，详情页从侧边栏进入。
+ */
+object DeviceConnector {
+    private val scope = kotlinx.coroutines.CoroutineScope(
+        kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO
+    )
+
+    fun connect(ip: String, type: GwType) {
+        val entry = GatewaySessionRegistry.getOrCreate(ip, type)
+        val connected = entry.ssh.state.value == com.atlantz.debugassist.net.ssh.SshState.CONNECTED ||
+            entry.telnet.state.value == com.atlantz.debugassist.net.telnet.TelnetState.CONNECTED
+        val connecting = entry.ssh.state.value == com.atlantz.debugassist.net.ssh.SshState.CONNECTING ||
+            entry.telnet.state.value == com.atlantz.debugassist.net.telnet.TelnetState.CONNECTING
+        if (connected || connecting) return
+        val settings = com.atlantz.debugassist.data.SettingsRepository.get(
+            com.atlantz.debugassist.DebugAssistApp.get()
+        )
+        scope.launch {
+            val defaultPassword = if (type == GwType.PLC) "1234321" else "admin"
+            val cred = settings.deviceCred(ip).firstOrNull()
+                ?: com.atlantz.debugassist.data.SettingsRepository.DeviceCred(ip, "root", defaultPassword)
+            when (type) {
+                GwType.PLC -> {
+                    val telnet = entry.telnet
+                    telnet.connect(ip, 23)
+                    if (telnet.state.value == com.atlantz.debugassist.net.telnet.TelnetState.CONNECTED) {
+                        settings.saveDeviceCred(ip, cred.user, cred.password)
+                        kotlinx.coroutines.delay(1000)
+                        telnet.send(cred.user)
+                        kotlinx.coroutines.delay(800)
+                        if (cred.password.isNotBlank()) telnet.send(cred.password)
+                        kotlinx.coroutines.delay(1200) // 等 shell 提示符
+                        telnet.markLoggedIn()
+                    }
+                }
+                else -> {
+                    val ssh = entry.ssh
+                    ssh.connect(ip, 22, cred.user, cred.password)
+                    if (ssh.state.value == com.atlantz.debugassist.net.ssh.SshState.CONNECTED) {
+                        settings.saveDeviceCred(ip, cred.user, cred.password)
+                    }
+                }
+            }
+        }
+    }
 }
 
 /**

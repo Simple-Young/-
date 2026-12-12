@@ -31,7 +31,6 @@ import com.atlantz.debugassist.net.scan.ScannedDevice
 
 @Composable
 fun GatewayScreen(
-    onOpenDevice: (ip: String, type: com.atlantz.debugassist.net.scan.GwType) -> Unit,
     vm: GatewayViewModel = viewModel(factory = GatewayViewModel.Factory()),
 ) {
     val state by vm.scanState.collectAsState()
@@ -46,7 +45,7 @@ fun GatewayScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text("网关连接", style = MaterialTheme.typography.titleMedium)
+                Text("设备扫描", style = MaterialTheme.typography.titleMedium)
                 Text(
                     "本机: $localIp" + if (localIp.isBlank()) "（无网络）" else "，网段 /24",
                     style = MaterialTheme.typography.labelSmall,
@@ -84,23 +83,38 @@ fun GatewayScreen(
                 }
             }
             items(devices, key = { it.ip }) { device ->
-                DeviceCard(
-                    device = device,
-                    onOpen = { onOpenDevice(device.ip, device.gwType) },
-                )
+                DeviceCard(device = device)
             }
         }
+
+        Text(
+            "点击设备自动连接并加入侧边栏「已连接网关」，工具页从侧边栏进入。",
+            style = MaterialTheme.typography.labelSmall,
+            modifier = Modifier.padding(vertical = 4.dp),
+        )
     }
 }
 
 @Composable
-private fun DeviceCard(
-    device: ScannedDevice,
-    onOpen: () -> Unit,
-) {
+private fun DeviceCard(device: ScannedDevice) {
+    // 响应式订阅注册表：点击后 entry 才被创建，须随 sessions 变化重新组合
+    val sessions by com.atlantz.debugassist.net.gateway.GatewaySessionRegistry.sessions.collectAsState()
+    val entry = sessions.firstOrNull { it.ip == device.ip }
+    val disconnected = androidx.compose.runtime.remember {
+        androidx.compose.runtime.mutableStateOf("DISCONNECTED")
+    }
+    val sshState = entry?.ssh?.state?.collectAsState()?.value
+        ?: com.atlantz.debugassist.net.ssh.SshState.valueOf(disconnected.value)
+    val telnetState = entry?.telnet?.state?.collectAsState()?.value
+        ?: com.atlantz.debugassist.net.telnet.TelnetState.valueOf(disconnected.value)
+    val connected = sshState == com.atlantz.debugassist.net.ssh.SshState.CONNECTED ||
+        telnetState == com.atlantz.debugassist.net.telnet.TelnetState.CONNECTED
+    val connecting = sshState == com.atlantz.debugassist.net.ssh.SshState.CONNECTING ||
+        telnetState == com.atlantz.debugassist.net.telnet.TelnetState.CONNECTING
+
     Card(modifier = Modifier
         .fillMaxWidth()
-        .clickable { onOpen() }) {
+        .clickable { com.atlantz.debugassist.net.gateway.DeviceConnector.connect(device.ip, device.gwType) }) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -120,9 +134,17 @@ private fun DeviceCard(
                 }
             }
             Text(
-                "点击进入工具页 →",
+                when {
+                    connected -> "已连接 · 从侧边栏进入工具页"
+                    connecting -> "连接中..."
+                    else -> "点击连接 →"
+                },
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.primary,
+                color = when {
+                    connected -> MaterialTheme.colorScheme.primary
+                    connecting -> MaterialTheme.colorScheme.tertiary
+                    else -> MaterialTheme.colorScheme.outline
+                },
             )
         }
     }

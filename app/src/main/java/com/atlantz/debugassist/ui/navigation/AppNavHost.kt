@@ -59,7 +59,7 @@ import com.atlantz.debugassist.ui.telnet.TelnetScreen
 import kotlinx.coroutines.launch
 
 enum class Dest(val route: String, val label: String, val icon: ImageVector) {
-    GATEWAY("gateway", "网关连接", Icons.Filled.Router),
+    GATEWAY("gateway", "设备扫描", Icons.Filled.Router),
     FILES("files", "文件服务", Icons.Filled.Folder),
     MQTT("mqtt", "MQTT 客户端", Icons.Filled.SubdirectoryArrowRight),
     BROKER("broker", "MQTT 服务端", Icons.Filled.Storage),
@@ -136,11 +136,7 @@ fun AppScaffold() {
             modifier = Modifier.padding(padding),
         ) {
             composable(Dest.GATEWAY.route) {
-                GatewayScreen(
-                    onOpenDevice = { ip, type ->
-                        navController.navigate("gateway_detail?ip=$ip&type=$type")
-                    },
-                )
+                GatewayScreen()
             }
             composable(
                 route = "gateway_detail?ip={ip}&type={type}",
