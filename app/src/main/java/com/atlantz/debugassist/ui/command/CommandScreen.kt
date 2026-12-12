@@ -203,6 +203,9 @@ fun CommandScreen() {
     val gwType = activeGwTypes.getOrNull(gwIdx)
     val devices = devicesFor(gwType?.protocol ?: "")
     if (devIdx >= devices.size) devIdx = 0
+    // 配网 / 查询设备列表是网关级命令：目标锁定网关自身
+    val gatewayOnlyCmd = cmd.key == "pairing" || cmd.key == "child_list"
+    if (gatewayOnlyCmd) devIdx = 0
     val devType = devices.getOrNull(devIdx) ?: GATEWAY_SELF
 
     // ---- 参数 ----
@@ -419,7 +422,7 @@ fun CommandScreen() {
                         devIdx = 0
                     },
                 )
-                if (gwType != null) {
+                if (gwType != null && !gatewayOnlyCmd) {
                     SelectField(
                         label = "子设备类型（${gwType.label}）",
                         selected = devType.label,
