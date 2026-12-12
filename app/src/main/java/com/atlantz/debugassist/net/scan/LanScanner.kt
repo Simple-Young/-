@@ -11,10 +11,11 @@ import kotlinx.coroutines.withContext
 import java.net.InetSocketAddress
 import java.net.Socket
 
-/** One discovered device: IP + which well-known debug ports responded. */
+/** One discovered device: IP + which well-known debug ports responded (+ MAC from ARP). */
 data class ScannedDevice(
     val ip: String,
     val openPorts: List<PortInfo>,
+    val mac: String? = null,
 ) {
     val label: String
         get() = openPorts.firstOrNull()?.label ?: ip
@@ -114,6 +115,66 @@ class LanScanner {
             }
         }
         _state.value = if (cancelled) ScanState.CANCELLED else ScanState.DONE
+        if (_state.value == ScanState.DONE) enrichMacs()
+    }
+
+    /**
+     * 扫描的 TCP 连接会在内核 ARP 表留下在线设备的 MAC 记录，
+     * 扫完后读取邻居表补充每台设备的 MAC 地址。
+     * 优先 `ip neigh`（app 无权直接读 /proc/net/arp），失败回退读文件。
+     */
+    private fun enrichMacs() {
+        val arp = readIpNeigh().ifEmpty { readProcArp() }
+        if (arp.isEmpty()) return
+        _devices.value = _devices.value.map { d ->
+            if (d.mac == null) d.copy(mac = arp[d.ip]) else d
+        }
+    }
+
+    /** 用 UDP 心跳发现的网关信息补充 MAC（Android 10+ 读不到 ARP 表时的主要来源）。 */
+    fun enrichWithGatewayInfo(gateways: Map<String, com.atlantz.debugassist.net.scan.GatewayInfo>) {
+        if (gateways.isEmpty()) return
+        _devices.value = _devices.value.map { d ->
+            val gw = gateways[d.ip]
+            if (d.mac == null && gw != null && gw.mac.isNotBlank()) d.copy(mac = gw.mac.uppercase()) else d
+        }
+    }
+
+    private fun readIpNeigh(): Map<String, String> {
+        return runCatching {
+            val proc = ProcessBuilder("ip", "neigh", "show")
+                .redirectErrorStream(true).start()
+            val out = proc.inputStream.bufferedReader().readText()
+            proc.waitFor()
+            android.util.Log.i("LanScanner", "ip neigh rc=${proc.exitValue()} out=${out.take(200)}")
+            val map = mutableMapOf<String, String>()
+            out.lineSequence().forEach { line ->
+                // 192.168.31.87 dev wlan0 lladdr 10:20:ba:f8:c6:38 STALE
+                val m = Regex("^(\\d+\\.\\d+\\.\\d+\\.\\d+)\\s+dev\\s+\\S+\\s+lladdr\\s+([0-9a-fA-F:]{17})")
+                    .find(line) ?: return@forEach
+                map[m.groupValues[1]] = m.groupValues[2].uppercase()
+            }
+            map
+        }.onFailure {
+            android.util.Log.e("LanScanner", "ip neigh failed: $it")
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun readProcArp(): Map<String, String> {
+        return runCatching {
+            val map = mutableMapOf<String, String>()
+            java.io.File("/proc/net/arp").readLines().drop(1).forEach { line ->
+                val parts = line.trim().split(Regex("\\s+"))
+                // IP  HW type  Flags  MAC  Mask  Device；Flags 0x2 = 已完成解析
+                if (parts.size >= 6 && parts[2] == "0x2") {
+                    val mac = parts[3].uppercase()
+                    if (mac != "00:00:00:00:00:00") map[parts[0]] = mac
+                }
+            }
+            map
+        }.onFailure {
+            android.util.Log.e("LanScanner", "proc arp failed: $it")
+        }.getOrDefault(emptyMap())
     }
 
     private fun portOpen(host: String, port: Int): Boolean {

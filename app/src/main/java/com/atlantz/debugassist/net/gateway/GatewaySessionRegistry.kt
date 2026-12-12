@@ -39,6 +39,14 @@ object GatewaySessionRegistry {
         if (!id.isNullOrBlank()) _clientIds.value = _clientIds.value + (ip to id)
     }
 
+    /** 各网关已知 MAC 地址（连接后主动查询获得），扫描卡片展示用。 */
+    private val _macs = MutableStateFlow<Map<String, String>>(emptyMap())
+    val macs: StateFlow<Map<String, String>> = _macs
+
+    fun setMac(ip: String, mac: String?) {
+        if (!mac.isNullOrBlank()) _macs.value = _macs.value + (ip to mac.uppercase())
+    }
+
     fun getOrCreate(ip: String, type: GwType): Entry {
         _sessions.value.firstOrNull { it.ip == ip }?.let { return it }
         val e = Entry(ip, type, SshSessionManager(), TelnetSessionManager(), System.currentTimeMillis())
@@ -103,6 +111,22 @@ object DeviceConnector {
                         if (cred.password.isNotBlank()) telnet.send(cred.password)
                         kotlinx.coroutines.delay(1200) // 等 shell 提示符
                         telnet.markLoggedIn()
+                        // 顺手抓取 clientId（即设备 MAC），登记给侧边栏与扫描卡片
+                        val before = telnet.lines.value.size
+                        telnet.send("cat /customer/jinyun/mqtt.info")
+                        kotlinx.coroutines.delay(1200)
+                        // mqtt.info 是无换行的单行 JSON，会滞留在行缓冲；发空行冲刷出来
+                        telnet.send("")
+                        kotlinx.coroutines.delay(600)
+                        val out = telnet.lines.value.drop(before).joinToString("\n")
+                        Regex("\"clientId\"\\s*:\\s*\"([0-9A-Fa-f]{12})\"").find(out)
+                            ?.groupValues?.get(1)?.let { cid ->
+                                GatewaySessionRegistry.setClientId(ip, cid)
+                                // clientId 即设备 MAC（如 4C5A001DEF70 → 4C:5A:00:1D:EF:70）
+                                GatewaySessionRegistry.setMac(
+                                    ip, cid.chunked(2).joinToString(":").uppercase()
+                                )
+                            }
                     }
                 }
                 else -> {
@@ -110,6 +134,15 @@ object DeviceConnector {
                     ssh.connect(ip, 22, cred.user, cred.password)
                     if (ssh.state.value == com.atlantz.debugassist.net.ssh.SshState.CONNECTED) {
                         settings.saveDeviceCred(ip, cred.user, cred.password)
+                        // 主动查 MAC（OpenWrt busybox ifconfig）
+                        kotlinx.coroutines.delay(800)
+                        val out = runCatching {
+                            ssh.execCmd("ifconfig 2>/dev/null | grep -m1 -E 'HWaddr|ether'")
+                        }.getOrDefault("")
+                        Regex("HWaddr\\s+([0-9A-Fa-f:]{17})|ether\\s+([0-9A-Fa-f:]{17})").find(out)
+                            ?.let { m ->
+                                GatewaySessionRegistry.setMac(ip, m.groupValues[1].ifBlank { m.groupValues[2] })
+                            }
                     }
                 }
             }

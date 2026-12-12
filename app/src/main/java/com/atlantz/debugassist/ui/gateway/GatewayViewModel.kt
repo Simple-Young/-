@@ -16,6 +16,7 @@ import kotlinx.coroutines.launch
 class GatewayViewModel : ViewModel() {
 
     val scanner = LanScanner()
+    private val discovery = com.atlantz.debugassist.net.scan.GatewayDiscovery()
 
     val scanState: StateFlow<ScanState> = scanner.state
     val devices: StateFlow<List<ScannedDevice>> = scanner.devices
@@ -34,6 +35,14 @@ class GatewayViewModel : ViewModel() {
         }
         scanJob = viewModelScope.launch {
             scanner.scan(_localIp.value)
+            // ARP 表在 Android 10+ 对 app 不可读，用网关 UDP 心跳补 MAC
+            // （zigbee 每秒广播，手机接收时好时坏，持续监听随到随补）
+            discovery.start()
+            launch {
+                discovery.gateways.collect { gw ->
+                    scanner.enrichWithGatewayInfo(gw)
+                }
+            }
         }
     }
 

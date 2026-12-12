@@ -111,6 +111,13 @@ private fun DeviceCard(device: ScannedDevice) {
         telnetState == com.atlantz.debugassist.net.telnet.TelnetState.CONNECTED
     val connecting = sshState == com.atlantz.debugassist.net.ssh.SshState.CONNECTING ||
         telnetState == com.atlantz.debugassist.net.telnet.TelnetState.CONNECTING
+    // MAC 显示：UDP 心跳 > 连接后主动查询 > clientId 推导（网关 deviceId 即 MAC）
+    val registry = com.atlantz.debugassist.net.gateway.GatewaySessionRegistry
+    val clientIds by registry.clientIds.collectAsState()
+    val macs by registry.macs.collectAsState()
+    val mac = device.mac ?: macs[device.ip] ?: clientIds[device.ip]
+        ?.takeIf { it.matches(Regex("[0-9A-Fa-f]{12}")) }
+        ?.chunked(2)?.joinToString(":")?.uppercase()
 
     Card(modifier = Modifier
         .fillMaxWidth()
@@ -132,6 +139,14 @@ private fun DeviceCard(device: ScannedDevice) {
                 device.openPorts.forEach { p ->
                     AssistChip(onClick = {}, label = { Text("${p.label}:${p.port}") })
                 }
+            }
+            mac?.let {
+                Text(
+                    "MAC $it",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontFamily = FontFamily.Monospace,
+                    color = MaterialTheme.colorScheme.outline,
+                )
             }
             Text(
                 when {
