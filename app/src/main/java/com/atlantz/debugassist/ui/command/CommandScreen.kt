@@ -331,9 +331,7 @@ fun CommandScreen() {
             put("vendor", gt.vendor)
             put("version", "2.0")
         }
-        // OTA 命令不走 command/down，走 ota/ack（网关订阅列表确认）
-        val topicSuffix = if (cmd.key == "ota") "ota/ack" else "command/down"
-        topic = "${gt.vendor}/${gt.model.replace(".", "_")}/$mac/$topicSuffix"
+        topic = "${gt.vendor}/${gt.model.replace(".", "_")}/$mac/command/down"
         payload = message.toString()
         status = "命令已生成（${cmd.name} → ${if (isGatewayTarget) "网关" else targetMac}）"
     }
