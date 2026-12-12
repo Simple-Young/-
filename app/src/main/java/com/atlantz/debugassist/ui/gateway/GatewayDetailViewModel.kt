@@ -1276,7 +1276,8 @@ class GatewayDetailViewModel(
             val phoneIp = com.atlantz.debugassist.util.NetUtil.localIpv4Addresses().firstOrNull()
                 ?: return "失败：手机无局域网 IP"
 
-            val cmd = "cp /customer/jinyun/mqtt.info /customer/jinyun/mqtt.info.bak 2>/dev/null; " +
+            // 备份仅在不存在时执行——已劫持状态下重复劫持不能覆盖云端备份
+            val cmd = "[ -f /customer/jinyun/mqtt.info.bak ] || cp /customer/jinyun/mqtt.info /customer/jinyun/mqtt.info.bak; " +
                 "sed -i 's/\"host\":\"[^\"]*\"/\"host\":\"$phoneIp\"/' /customer/jinyun/mqtt.info; " +
                 "cat /customer/jinyun/mqtt.info; " +
                 "kill \$(pidof plcp_run)"
