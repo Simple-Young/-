@@ -35,6 +35,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.atlantz.debugassist.net.gateway.GatewaySessionRegistry
 import com.atlantz.debugassist.net.mqtt.MqttClientState
+import com.atlantz.debugassist.net.scan.GwType
 import kotlinx.coroutines.launch
 
 // ---------------- 网关类型（网页版同款清单） ----------------
@@ -181,7 +182,6 @@ fun CommandScreen() {
     // ---- 四个下拉 ----
     var cmdIdx by rememberSaveable { mutableStateOf(6) } // 默认查询网关设备列表
     val cmd = COMMANDS[cmdIdx]
-    var envIdx by rememberSaveable { mutableStateOf(0) } // 正式环境
     var gwIdx by rememberSaveable { mutableStateOf(-1) } // -1 = 未选
     var devIdx by rememberSaveable { mutableStateOf(0) } // 默认网关自身
     val gwType = GATEWAY_TYPES.getOrNull(gwIdx)
@@ -326,14 +326,12 @@ fun CommandScreen() {
         val gt = gwType ?: run { status = "请选择网关类型"; return }
         val mac = gwMac.trim().uppercase()
         if (channel == "local") {
-            // 直连网关 broker（ip:1883）发布。实测 zigbee/PLC 网关均不消费本地 broker 的
-            // 命令（固件只订阅云端 command/down），此通道仅供实验/抓包，正式下发走云端
-            val ip = sessionsIpForMac(mac)
-            if (ip == null) {
-                status = "直连通道需要先在扫描页连接该网关（拿到 IP）"; return
-            }
+            // 直连通道统一连 zigbee 中枢网关 broker（局域网 MQTT 中心），
+            // 命令按 topic 路由到各网关/子设备
+            val ip = registry.sessions.value
+                .firstOrNull { it.type == GwType.ZIGBEE }?.ip ?: "192.168.31.201"
             scope.launch {
-                status = "连接网关 broker $ip:1883 ..."
+                status = "连接中枢网关 broker $ip:1883 ..."
                 wrapper.connect(ip, 1883, null, null)
                 val deadline = System.currentTimeMillis() + 8000
                 while (wrapper.state.value == MqttClientState.CONNECTING && System.currentTimeMillis() < deadline) {
@@ -347,10 +345,11 @@ fun CommandScreen() {
             }
         } else {
             // 云端 HTTP API（网页版同款）：POST {clientId, topic, message}
-            val urlStr = if (envIdx == 0)
-                "https://platform.ikingcity.com/api/v2/mqtt/cmd/send"
-            else
+            // 云端-测试 通道用测试环境 API，其余用正式
+            val urlStr = if (channel == "test")
                 "https://platform-test.ikingcity.com/api/v2/mqtt/cmd/send"
+            else
+                "https://platform.ikingcity.com/api/v2/mqtt/cmd/send"
             scope.launch {
                 status = "云端下发中（$urlStr）..."
                 val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -395,12 +394,6 @@ fun CommandScreen() {
                     selected = cmd.name,
                     options = COMMANDS.map { it.name },
                     onSelect = { cmdIdx = it },
-                )
-                SelectField(
-                    label = "环境",
-                    selected = if (envIdx == 0) "正式环境" else "测试环境",
-                    options = listOf("正式环境", "测试环境"),
-                    onSelect = { envIdx = it },
                 )
                 SelectField(
                     label = "网关类型",
@@ -563,11 +556,4 @@ fun CommandScreen() {
             }
         }
     }
-}
-
-/** 已知 MAC → IP（直连通道用）。 */
-private fun sessionsIpForMac(mac: String): String? {
-    val registry = GatewaySessionRegistry
-    return registry.sessions.value
-        .firstOrNull { registry.clientIds.value[it.ip] == mac }?.ip
 }
