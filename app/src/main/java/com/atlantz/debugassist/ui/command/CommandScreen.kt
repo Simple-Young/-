@@ -432,7 +432,16 @@ fun CommandScreen() {
                         )
                     }
                     if (channel == "local") {
-                        // 直连通道：MAC 下拉选择（已连接网关）
+                        // 直连通道：model 随网关类型自动填充
+                        OutlinedTextField(
+                            value = gwType?.model ?: "",
+                            onValueChange = {},
+                            readOnly = true,
+                            label = { Text("Model 号（随网关类型自动填充）") },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                        )
+                        // MAC 下拉选择（已连接网关）
                         val macOptions = clientIds.map { (ip, mac) -> "$mac（$ip）" }
                         if (macOptions.isEmpty()) {
                             Text(
