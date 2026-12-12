@@ -422,13 +422,15 @@ fun CommandScreen() {
                         devIdx = 0
                     },
                 )
-                if (gwType != null && !gatewayOnlyCmd) {
-                    SelectField(
-                        label = "子设备类型（${gwType.label}）",
-                        selected = devType.label,
-                        options = devices.map { it.label },
-                        onSelect = { devIdx = it },
-                    )
+                if (gwType != null) {
+                    if (!gatewayOnlyCmd) {
+                        SelectField(
+                            label = "子设备类型（${gwType.label}）",
+                            selected = devType.label,
+                            options = devices.map { it.label },
+                            onSelect = { devIdx = it },
+                        )
+                    }
                     if (channel == "local") {
                         // 直连通道：MAC 下拉选择（已连接网关）
                         val macOptions = clientIds.map { (ip, mac) -> "$mac（$ip）" }
