@@ -136,7 +136,7 @@ fun OtaUpgradeDialog(
             put("vendor", vendor)
             put("version", "2.0")
         }
-        val topic = "$vendor/${gatewayModel.replace(".", "_")}/$gatewayMac/command/down"
+        val topic = "$vendor/${gatewayModel.replace(".", "_")}/$gatewayMac/ota/ack"
 
         scope.launch {
             if (channel == "local") {
