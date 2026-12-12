@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
@@ -49,6 +50,7 @@ class SettingsRepository(private val context: Context) {
         val TFTP_PORT = intPreferencesKey("tftp_port")
         val HTTP_ROOT = stringPreferencesKey("http_root")
         val HTTP_PORT = intPreferencesKey("http_port")
+        val HTTP_ENABLED = booleanPreferencesKey("http_enabled")
         val BROKER_PORT = intPreferencesKey("broker_port")
 
         // Per-device saved credentials: key "device_cred:<ip>" -> JSON {user, password}
@@ -158,12 +160,14 @@ class SettingsRepository(private val context: Context) {
         it[Keys.HTTP_ROOT]?.takeIf(String::isNotBlank) ?: defaultRoot()
     }
     fun httpPort(): Flow<Int> = context.dataStore.data.map { it[Keys.HTTP_PORT] ?: 8080 }
+    fun httpEnabled(): Flow<Boolean> = context.dataStore.data.map { it[Keys.HTTP_ENABLED] ?: false }
     fun brokerPort(): Flow<Int> = context.dataStore.data.map { it[Keys.BROKER_PORT] ?: 1883 }
 
     suspend fun setTftpRoot(path: String) = context.dataStore.edit { it[Keys.TFTP_ROOT] = path }
     suspend fun setTftpPort(port: Int) = context.dataStore.edit { it[Keys.TFTP_PORT] = port }
     suspend fun setHttpRoot(path: String) = context.dataStore.edit { it[Keys.HTTP_ROOT] = path }
     suspend fun setHttpPort(port: Int) = context.dataStore.edit { it[Keys.HTTP_PORT] = port }
+    suspend fun setHttpEnabled(enabled: Boolean) = context.dataStore.edit { it[Keys.HTTP_ENABLED] = enabled }
     suspend fun setBrokerPort(port: Int) = context.dataStore.edit { it[Keys.BROKER_PORT] = port }
 
     private fun defaultRoot(): String = defaultRoot(context)

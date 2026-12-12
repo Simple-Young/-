@@ -29,6 +29,9 @@ import com.atlantz.debugassist.util.NetUtil
 
 @Composable
 fun FilesScreen(vm: FilesViewModel = viewModel(factory = FilesViewModel.Factory())) {
+    // App 进程重启后自动恢复上次的 HTTP 文件服务
+    androidx.compose.runtime.LaunchedEffect(Unit) { vm.autoRestoreHttp() }
+
     val tftpLogs by vm.tftpLogs.collectAsState()
     val httpLogs by vm.httpLogs.collectAsState()
     val tftpRunning by vm.tftpRunning.collectAsState()

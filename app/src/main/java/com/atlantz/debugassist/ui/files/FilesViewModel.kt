@@ -12,6 +12,7 @@ import com.atlantz.debugassist.service.ServerRegistry
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.io.File
@@ -79,6 +80,7 @@ class FilesViewModel(private val settings: SettingsRepository) : ViewModel() {
         viewModelScope.launch {
             settings.setHttpRoot(root)
             settings.setHttpPort(port)
+            settings.setHttpEnabled(true)
             val dir = File(root)
             if (!dir.isDirectory && !dir.mkdirs()) {
                 _httpLogs.value = _httpLogs.value + "无法创建根目录: $root"
@@ -105,6 +107,21 @@ class FilesViewModel(private val settings: SettingsRepository) : ViewModel() {
         httpServer = null
         ServerRegistry.httpServer = null
         httpRunning.value = false
+        viewModelScope.launch { settings.setHttpEnabled(false) }
+    }
+
+    /** App 进程重启后自动恢复上次的 HTTP 服务状态。 */
+    fun autoRestoreHttp() {
+        if (httpRunning.value) return
+        viewModelScope.launch {
+            kotlinx.coroutines.delay(300)
+            val enabled = settings.httpEnabled().firstOrNull() ?: false
+            if (enabled) {
+                val root = settings.httpRoot().firstOrNull() ?: return@launch
+                val port = settings.httpPort().firstOrNull() ?: 8080
+                startHttp(root, port)
+            }
+        }
     }
 
     class Factory : ViewModelProvider.Factory {
