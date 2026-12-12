@@ -44,7 +44,18 @@ private data class GatewayTypeOpt(
     val label: String, val protocol: String, val model: String, val vendor: String,
 )
 
-private val GATEWAY_TYPES = listOf(
+/** 云端通道：网页版完整网关清单（保持不变）。 */
+private val CLOUD_GATEWAY_TYPES = listOf(
+    GatewayTypeOpt("PLC 网关（一代）", "plc", "zhiju.gateway.pp1", "zhiju"),
+    GatewayTypeOpt("二代 PLC 中枢/从网关", "plc", "zhiju.gateway.pp2", "zhiju"),
+    GatewayTypeOpt("Zigbee 网关（rg4100）", "zigbee", "rexense.gateway.rg4100_v6", "rexense"),
+    GatewayTypeOpt("二代 Zigbee 中枢网关", "zigbee", "zhiju.gateway.rg002", "rexense"),
+    GatewayTypeOpt("翼数蓝牙网关", "bluetooth", "zhiju.gateway.ble", "zhiju"),
+    GatewayTypeOpt("WiFi 直连设备", "wifi", "", "zhiju"),
+)
+
+/** MQTT 直连通道：仅支持经 zigbee 中枢网关接入的三种。 */
+private val DIRECT_GATEWAY_TYPES = listOf(
     GatewayTypeOpt("PLC 中枢网关", "plc", "zhiju.gateway.pp2", "zhiju"),
     GatewayTypeOpt("Zigbee 中枢网关", "zigbee", "zhiju.gateway.rg002", "rexense"),
     // 四寸屏本地版面板经 MQTT 接入 zigbee 中枢网关，系统内 model 为 lr10
@@ -104,11 +115,14 @@ private val BT_DEVICES = listOf(
     DeviceTypeOpt("3M 净水器（蓝牙）", "zhiju.waterpuri.wm1", true, ""),
 )
 
+private val PANEL_DEVICES = listOf(GATEWAY_SELF, DEVICE_CUSTOM)
+
 private fun devicesFor(protocol: String): List<DeviceTypeOpt> = when (protocol) {
     "plc" -> PLC_DEVICES
     "zigbee" -> ZIGBEE_DEVICES
     "wifi" -> WIFI_DEVICES
     "bluetooth" -> BT_DEVICES
+    "panel" -> PANEL_DEVICES
     else -> listOf(GATEWAY_SELF, DEVICE_CUSTOM)
 }
 
@@ -182,7 +196,11 @@ fun CommandScreen() {
     val cmd = COMMANDS[cmdIdx]
     var gwIdx by rememberSaveable { mutableStateOf(-1) } // -1 = 未选
     var devIdx by rememberSaveable { mutableStateOf(0) } // 默认网关自身
-    val gwType = GATEWAY_TYPES.getOrNull(gwIdx)
+    var channel by rememberSaveable { mutableStateOf("formal") }
+    // 网关类型清单按通道切换：云端=网页版全量，直连=三种中枢/面板
+    val activeGwTypes = if (channel == "local") DIRECT_GATEWAY_TYPES else CLOUD_GATEWAY_TYPES
+    if (gwIdx >= activeGwTypes.size) gwIdx = 0
+    val gwType = activeGwTypes.getOrNull(gwIdx)
     val devices = devicesFor(gwType?.protocol ?: "")
     if (devIdx >= devices.size) devIdx = 0
     val devType = devices.getOrNull(devIdx) ?: GATEWAY_SELF
@@ -202,8 +220,6 @@ fun CommandScreen() {
     var sceneEntries by rememberSaveable { mutableStateOf("") }
     var removeId by rememberSaveable { mutableStateOf("") }
     var joinSeconds by rememberSaveable { mutableStateOf("60") }
-    var channel by rememberSaveable { mutableStateOf("formal") }
-
     // 选网关类型时，自动从已连接网关里匹配 MAC（可直接改）
     val matchedMac = remember(gwIdx, clientIds, models) {
         if (gwType == null) "" else
@@ -397,7 +413,7 @@ fun CommandScreen() {
                 SelectField(
                     label = "网关类型",
                     selected = gwType?.label ?: "请选择网关",
-                    options = GATEWAY_TYPES.map { it.label },
+                    options = activeGwTypes.map { it.label },
                     onSelect = {
                         gwIdx = it
                         devIdx = 0
@@ -410,23 +426,34 @@ fun CommandScreen() {
                         options = devices.map { it.label },
                         onSelect = { devIdx = it },
                     )
-                    val macOptions = clientIds.map { (ip, mac) -> "$mac（$ip）" }
-                    if (macOptions.isEmpty()) {
-                        Text(
-                            "（无已知网关 MAC：先在扫描页连接网关）",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.error,
+                    if (channel == "local") {
+                        // 直连通道：MAC 下拉选择（已连接网关）
+                        val macOptions = clientIds.map { (ip, mac) -> "$mac（$ip）" }
+                        if (macOptions.isEmpty()) {
+                            Text(
+                                "（无已知网关 MAC：先在扫描页连接网关）",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                        SelectField(
+                            label = "网关 MAC 地址",
+                            selected = gwMac.ifBlank { "请选择 MAC" },
+                            options = macOptions,
+                            onSelect = { i ->
+                                val entry = clientIds.entries.toList().getOrNull(i)
+                                if (entry != null) gwMac = entry.value.uppercase()
+                            },
+                        )
+                    } else {
+                        OutlinedTextField(
+                            value = gwMac,
+                            onValueChange = { gwMac = it },
+                            label = { Text("网关 MAC 地址") },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
                         )
                     }
-                    SelectField(
-                        label = "网关 MAC 地址",
-                        selected = gwMac.ifBlank { "请选择 MAC" },
-                        options = macOptions,
-                        onSelect = { i ->
-                            val entry = clientIds.entries.toList().getOrNull(i)
-                            if (entry != null) gwMac = entry.value.uppercase()
-                        },
-                    )
                     if (!devType.isGateway) {
                         OutlinedTextField(
                             value = subMac,
@@ -522,7 +549,11 @@ fun CommandScreen() {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf("local" to "直连网关(实验)", "formal" to "云端-正式(推荐)", "test" to "云端-测试")
                         .forEach { (k, label) ->
-                            FilterChip(selected = channel == k, onClick = { channel = k }, label = { Text(label) })
+                            FilterChip(selected = channel == k, onClick = {
+                                channel = k
+                                gwIdx = 0
+                                devIdx = 0
+                            }, label = { Text(label) })
                         }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
