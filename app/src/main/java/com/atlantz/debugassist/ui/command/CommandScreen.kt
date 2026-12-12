@@ -185,6 +185,7 @@ fun CommandScreen() {
     val registry = GatewaySessionRegistry
     val clientIds by registry.clientIds.collectAsState()
     val models by registry.models.collectAsState()
+    val sessions by registry.sessions.collectAsState()
 
     val wrapper = remember { com.atlantz.debugassist.net.mqtt.MqttClientWrapper() }
     val mqttState by wrapper.state.collectAsState()
@@ -438,11 +439,24 @@ fun CommandScreen() {
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true,
                         )
-                        // MAC 下拉选择（已连接网关）
-                        val macOptions = clientIds.map { (ip, mac) -> "$mac（$ip）" }
+                        // MAC 下拉按所选网关类型过滤，保证 topic model 与 MAC 匹配
+                        val macFilter = when (gwType?.protocol) {
+                            "plc" -> GwType.PLC
+                            "zigbee" -> GwType.ZIGBEE
+                            else -> null // 四寸屏（panel）：无已知会话类型的设备
+                        }
+                        val macOptions = clientIds.mapNotNull { (ip, mac) ->
+                            val sessionType = sessions.firstOrNull { it.ip == ip }?.type
+                            val match = when (macFilter) {
+                                GwType.PLC -> sessionType == GwType.PLC
+                                GwType.ZIGBEE -> sessionType == GwType.ZIGBEE
+                                else -> sessionType == null || sessionType == GwType.GENERIC
+                            }
+                            if (match) "$mac（$ip）" else null
+                        }
                         if (macOptions.isEmpty()) {
                             Text(
-                                "（无已知网关 MAC：先在扫描页连接网关）",
+                                "（无匹配的网关 MAC：确认网关类型选对、且已在扫描页连接该网关）",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.error,
                             )
@@ -452,8 +466,8 @@ fun CommandScreen() {
                             selected = gwMac.ifBlank { "请选择 MAC" },
                             options = macOptions,
                             onSelect = { i ->
-                                val entry = clientIds.entries.toList().getOrNull(i)
-                                if (entry != null) gwMac = entry.value.uppercase()
+                                val entry = macOptions.getOrNull(i)?.substringBefore("（")
+                                if (entry != null) gwMac = entry.uppercase()
                             },
                         )
                     } else {
