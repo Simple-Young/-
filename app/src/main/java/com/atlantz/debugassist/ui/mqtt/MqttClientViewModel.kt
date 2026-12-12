@@ -33,6 +33,11 @@ class MqttClientViewModel(private val settings: SettingsRepository) : ViewModel(
         viewModelScope.launch {
             wrapper.connect(host, port, user.ifBlank { null }, password.ifBlank { null })
             settings.addMqttHistory(HostEntry(host, port, user))
+            // 连上网关 broker 后静默订阅 #：既展示全部消息，也自动学习 topic 候选
+            kotlinx.coroutines.delay(1200)
+            if (wrapper.state.value == MqttClientState.CONNECTED) {
+                runCatching { wrapper.subscribe("#", 0) }
+            }
         }
     }
 

@@ -12,6 +12,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
@@ -53,6 +56,35 @@ fun MqttClientScreen(vm: MqttClientViewModel = viewModel(factory = MqttClientVie
     var pubQos by rememberSaveable { mutableStateOf(1) }
 
     val connected = state == MqttClientState.CONNECTED
+
+    // topic 下拉选项：网关标准 topic（按型号/clientId 生成）+ 收到过消息的 topic
+    val registry = com.atlantz.debugassist.net.gateway.GatewaySessionRegistry
+    val clientIds by registry.clientIds.collectAsState()
+    val models by registry.models.collectAsState()
+    // 从收到的消息 topic 反推网关基路径（去掉末段 message/up 等），生成同组的其余 topic 候选
+    val discoveredBases = remember(messages) {
+        messages.map { it.topic }
+            .filter { it.isNotBlank() }
+            .map { t ->
+                // rexense/model/deviceId/message/up -> 基路径 rexense/model/deviceId
+                var b = t.substringBeforeLast('/')
+                listOf("/message", "/command", "/ota").forEach { suf ->
+                    if (b.endsWith(suf)) b = b.removeSuffix(suf)
+                }
+                b
+            }
+            .distinct()
+    }
+    val gatewayTopics = remember(discoveredBases) {
+        discoveredBases.flatMap { base ->
+            listOf("$base/message/up", "$base/command/down", "$base/command/ack", "$base/ota/ack")
+        }.distinct()
+    }
+    val seenTopics = remember(messages) {
+        messages.map { it.topic }.filter { it.isNotBlank() }.distinct()
+    }
+    val subOptions = (listOf("#") + gatewayTopics + seenTopics).distinct()
+    val pubOptions = (gatewayTopics + seenTopics).distinct()
 
     Column(
         modifier = Modifier
@@ -170,12 +202,12 @@ fun MqttClientScreen(vm: MqttClientViewModel = viewModel(factory = MqttClientVie
             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("订阅", style = MaterialTheme.typography.titleMedium)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                    OutlinedTextField(
+                    TopicDropdown(
+                        label = "Topic（可选 # 订阅所有）",
                         value = subTopic,
                         onValueChange = { subTopic = it },
-                        label = { Text("Topic（支持 # +）") },
+                        options = subOptions,
                         modifier = Modifier.weight(1f),
-                        singleLine = true,
                     )
                     QosSelector(subQos, enabled = true) { subQos = it }
                     Button(
@@ -209,12 +241,12 @@ fun MqttClientScreen(vm: MqttClientViewModel = viewModel(factory = MqttClientVie
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("发布", style = MaterialTheme.typography.titleMedium)
-                OutlinedTextField(
+                TopicDropdown(
+                    label = "Topic（只能选具体 topic）",
                     value = pubTopic,
                     onValueChange = { pubTopic = it },
-                    label = { Text("Topic") },
+                    options = pubOptions,
                     modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
                 )
                 OutlinedTextField(
                     value = pubPayload,
@@ -242,6 +274,55 @@ fun MqttClientScreen(vm: MqttClientViewModel = viewModel(factory = MqttClientVie
                 messages.takeLast(30).reversed().forEach { m ->
                     MessageRow(m)
                 }
+            }
+        }
+    }
+}
+
+/** 可编辑的 topic 下拉：展示候选列表，也允许手动输入（发布侧不带 #）。 */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun TopicDropdown(
+    label: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    options: List<String>,
+    modifier: Modifier = Modifier,
+) {
+    var expanded by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    ExposedDropdownMenuBox(
+        expanded = expanded,
+        onExpandedChange = { expanded = it },
+        modifier = modifier,
+    ) {
+        androidx.compose.material3.OutlinedTextField(
+            value = value,
+            onValueChange = onValueChange,
+            label = { Text(label) },
+            singleLine = true,
+            modifier = Modifier
+                .menuAnchor(androidx.compose.material3.MenuAnchorType.PrimaryEditable)
+                .fillMaxWidth(),
+            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
+        )
+        ExposedDropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+        ) {
+            if (options.isEmpty()) {
+                DropdownMenuItem(
+                    text = { Text("（暂无候选，先订阅 # 收消息）") },
+                    onClick = { expanded = false },
+                )
+            }
+            options.forEach { opt ->
+                DropdownMenuItem(
+                    text = { Text(opt, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.labelSmall) },
+                    onClick = {
+                        onValueChange(opt)
+                        expanded = false
+                    },
+                )
             }
         }
     }

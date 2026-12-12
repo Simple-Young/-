@@ -41,6 +41,14 @@ object GatewaySessionRegistry {
         if (!id.isNullOrBlank()) _clientIds.value = _clientIds.value + (ip to id)
     }
 
+    /** 各网关已知型号（zhiju.gateway.pp2 等），拼 MQTT topic 用。 */
+    private val _models = MutableStateFlow<Map<String, String>>(emptyMap())
+    val models: StateFlow<Map<String, String>> = _models
+
+    fun setModel(ip: String, model: String?) {
+        if (!model.isNullOrBlank()) _models.value = _models.value + (ip to model)
+    }
+
     /** 各网关已知 MAC 地址（连接后主动查询获得），扫描卡片展示用。 */
     private val _macs = MutableStateFlow<Map<String, String>>(emptyMap())
     val macs: StateFlow<Map<String, String>> = _macs
