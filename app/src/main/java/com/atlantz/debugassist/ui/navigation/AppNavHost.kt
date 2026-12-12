@@ -63,7 +63,7 @@ enum class Dest(val route: String, val label: String, val icon: ImageVector) {
     GATEWAY("gateway", "设备扫描", Icons.Filled.Router),
     FILES("files", "文件服务", Icons.Filled.Folder),
     MQTT("mqtt", "MQTT 客户端", Icons.Filled.SubdirectoryArrowRight),
-    BROKER("broker", "MQTT 服务端", Icons.Filled.Storage),
+    BROKER("broker", "命令下发", Icons.Filled.Storage),
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -167,7 +167,7 @@ fun AppScaffold() {
             }
             composable(Dest.FILES.route) { FilesScreen() }
             composable(Dest.MQTT.route) { MqttClientScreen() }
-            composable(Dest.BROKER.route) { BrokerScreen() }
+            composable(Dest.BROKER.route) { com.atlantz.debugassist.ui.command.CommandScreen() }
 
             // SSH / Telnet are reached from gateway scan results, with host prefilled.
             composable(
