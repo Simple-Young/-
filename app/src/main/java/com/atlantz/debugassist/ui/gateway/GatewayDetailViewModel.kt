@@ -93,7 +93,8 @@ class GatewayDetailViewModel(
     private val _overviewLoading = MutableStateFlow(false)
     val overviewLoading: StateFlow<Boolean> = _overviewLoading
 
-    fun fetchOverview() {
+    fun fetchOverview(force: Boolean = false) {
+        if (!force && _overview.value != null) return // 已加载过，保持缓存
         viewModelScope.launch {
             _overviewLoading.value = true
             _overviewError.value = null
@@ -279,8 +280,14 @@ class GatewayDetailViewModel(
     private val _plcRedirectState = MutableStateFlow<String?>(null)
     val plcRedirectState: StateFlow<String?> = _plcRedirectState
 
-    /** 加载 PLC 网关信息：登录一次，网关侧 TFTP 推送全部文件到手机，本地解包分析。 */
-    fun loadPlcGatewayInfo() {
+    /** 加载 PLC 网关信息：登录一次，网关侧 TFTP 推送全部文件到手机，本地解包分析。
+     *  已成功加载过则直接复用缓存（仅刷新按钮 force=true 才重新拉取）。 */
+    fun loadPlcGatewayInfo(force: Boolean = false) {
+        val existing = _plcInfo.value
+        if (!force && existing != null &&
+            (existing.model.isNotBlank() || existing.mqttHost.isNotBlank() ||
+                existing.version != "未知")
+        ) return
         viewModelScope.launch {
             _plcInfoLoading.value = true
             _plcInfoError.value = null
@@ -364,18 +371,21 @@ class GatewayDetailViewModel(
                         plcDbSnapshot = snap
                     }
 
-                    _plcInfo.value = PlcGatewayInfo(
-                        version = version,
-                        model = jf(productJson, "modelCode"),
-                        vendor = jf(productJson, "vendorCode"),
-                        mqttHost = jf(mqttJson, "host"),
-                        mqttPort = jf(mqttJson, "port"),
-                        mqttUser = jf(mqttJson, "username"),
-                        mqttPass = jf(mqttJson, "password"),
-                        mqttClientId = jf(mqttJson, "clientId"),
-                        mosquittoLines = emptyList(),
-                    )
-                    _plcWifi.value = PlcWifiInfo(ssid, wifiIp, wifiMac, ethIp, ethMac)
+                    // 只有真拿到了合并文件才覆盖；失败时保留旧数据（不把好数据洗成空）
+                    if (infoRaw.isNotBlank() || _plcInfo.value == null) {
+                        _plcInfo.value = PlcGatewayInfo(
+                            version = version,
+                            model = jf(productJson, "modelCode"),
+                            vendor = jf(productJson, "vendorCode"),
+                            mqttHost = jf(mqttJson, "host"),
+                            mqttPort = jf(mqttJson, "port"),
+                            mqttUser = jf(mqttJson, "username"),
+                            mqttPass = jf(mqttJson, "password"),
+                            mqttClientId = jf(mqttJson, "clientId"),
+                            mosquittoLines = emptyList(),
+                        )
+                        _plcWifi.value = PlcWifiInfo(ssid, wifiIp, wifiMac, ethIp, ethMac)
+                    }
                 } finally {
                     server.stop()
                 }
@@ -534,7 +544,7 @@ class GatewayDetailViewModel(
                     _overviewError.value = "删除失败: $err"
                 } else {
                     _overviewError.value = null
-                    fetchOverview()
+                    fetchOverview(force = true)
                 }
             } catch (e: Exception) {
                 _overviewError.value = "删除失败: ${e.message}"

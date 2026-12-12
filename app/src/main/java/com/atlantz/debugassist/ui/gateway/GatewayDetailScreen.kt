@@ -883,7 +883,7 @@ private fun PlcInfoTab(vm: GatewayDetailViewModel) {
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("网关信息", style = MaterialTheme.typography.titleMedium)
-            OutlinedButton(onClick = { vm.loadPlcGatewayInfo() }, enabled = !loading) {
+            OutlinedButton(onClick = { vm.loadPlcGatewayInfo(force = true) }, enabled = !loading) {
                 Text(if (loading) "加载中..." else "刷新")
             }
         }
