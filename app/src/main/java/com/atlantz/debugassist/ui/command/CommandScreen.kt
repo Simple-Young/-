@@ -45,12 +45,10 @@ private data class GatewayTypeOpt(
 )
 
 private val GATEWAY_TYPES = listOf(
-    GatewayTypeOpt("PLC 网关（一代）", "plc", "zhiju.gateway.pp1", "zhiju"),
-    GatewayTypeOpt("二代 PLC 中枢/从网关", "plc", "zhiju.gateway.pp2", "zhiju"),
-    GatewayTypeOpt("Zigbee 网关（rg4100）", "zigbee", "rexense.gateway.rg4100_v6", "rexense"),
-    GatewayTypeOpt("二代 Zigbee 中枢网关", "zigbee", "zhiju.gateway.rg002", "rexense"),
-    GatewayTypeOpt("翼数蓝牙网关", "bluetooth", "zhiju.gateway.ble", "zhiju"),
-    GatewayTypeOpt("WiFi 直连设备", "wifi", "", "zhiju"),
+    GatewayTypeOpt("PLC 中枢网关", "plc", "zhiju.gateway.pp2", "zhiju"),
+    GatewayTypeOpt("Zigbee 中枢网关", "zigbee", "zhiju.gateway.rg002", "rexense"),
+    // 四寸屏本地版面板经 MQTT 接入 zigbee 中枢网关，系统内 model 为 lr10
+    GatewayTypeOpt("四寸屏本地版", "panel", "zhiju.switch.lr10", "rexense"),
 )
 
 // ---------------- 子设备类型（随网关类型联动） ----------------
@@ -230,7 +228,8 @@ fun CommandScreen() {
         val targetMac = if (isGatewayTarget) mac else subMac.trim().uppercase()
         val targetModel = if (isGatewayTarget) gt.model
             else if (devType.label == "自定义") subModelCustom else devType.model
-        val parent = if (isGatewayTarget) "" else mac
+        // zhiju.switch.lr10（四寸屏本地版）经 MQTT 直连中枢网关，无父设备
+        val parent = if (isGatewayTarget || targetModel == "zhiju.switch.lr10") "" else mac
         if (!isGatewayTarget && (targetMac.isBlank() || targetModel.isBlank())) {
             status = "请填写子设备 MAC（自定义类型还需子设备 model）"; return
         }
@@ -411,12 +410,22 @@ fun CommandScreen() {
                         options = devices.map { it.label },
                         onSelect = { devIdx = it },
                     )
-                    OutlinedTextField(
-                        value = gwMac,
-                        onValueChange = { gwMac = it },
-                        label = { Text("网关 MAC 地址") },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
+                    val macOptions = clientIds.map { (ip, mac) -> "$mac（$ip）" }
+                    if (macOptions.isEmpty()) {
+                        Text(
+                            "（无已知网关 MAC：先在扫描页连接网关）",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                    SelectField(
+                        label = "网关 MAC 地址",
+                        selected = gwMac.ifBlank { "请选择 MAC" },
+                        options = macOptions,
+                        onSelect = { i ->
+                            val entry = clientIds.entries.toList().getOrNull(i)
+                            if (entry != null) gwMac = entry.value.uppercase()
+                        },
                     )
                     if (!devType.isGateway) {
                         OutlinedTextField(
