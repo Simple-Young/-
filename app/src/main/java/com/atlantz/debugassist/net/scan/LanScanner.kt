@@ -146,7 +146,6 @@ class LanScanner {
                 .redirectErrorStream(true).start()
             val out = proc.inputStream.bufferedReader().readText()
             proc.waitFor()
-            android.util.Log.i("LanScanner", "ip neigh rc=${proc.exitValue()} out=${out.take(200)}")
             val map = mutableMapOf<String, String>()
             out.lineSequence().forEach { line ->
                 // 192.168.31.87 dev wlan0 lladdr 10:20:ba:f8:c6:38 STALE
@@ -155,8 +154,6 @@ class LanScanner {
                 map[m.groupValues[1]] = m.groupValues[2].uppercase()
             }
             map
-        }.onFailure {
-            android.util.Log.e("LanScanner", "ip neigh failed: $it")
         }.getOrDefault(emptyMap())
     }
 
@@ -172,8 +169,6 @@ class LanScanner {
                 }
             }
             map
-        }.onFailure {
-            android.util.Log.e("LanScanner", "proc arp failed: $it")
         }.getOrDefault(emptyMap())
     }
 
