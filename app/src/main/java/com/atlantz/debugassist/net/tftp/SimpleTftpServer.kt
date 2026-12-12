@@ -32,6 +32,10 @@ class SimpleTftpServer(
     @Volatile var isRunning = false
         private set
 
+    /** 绑定后的实际端口（构造传 0 时由系统分配）。 */
+    @Volatile var localPort: Int = 0
+        private set
+
     private var socket: DatagramSocket? = null
     private var thread: Thread? = null
     private val running = AtomicBoolean(false)
@@ -52,6 +56,7 @@ class SimpleTftpServer(
         }
         return try {
             val s = DatagramSocket(port)
+            localPort = s.localPort
             s.soTimeout = 1000
             socket = s
             running.set(true)

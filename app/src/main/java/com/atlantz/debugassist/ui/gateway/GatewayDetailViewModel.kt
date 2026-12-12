@@ -383,9 +383,10 @@ class GatewayDetailViewModel(
         // 清理旧接收文件
         recvDir.listFiles()?.forEach { it.delete() }
 
-        val tftpPort = 1068
-        val server = com.atlantz.debugassist.net.tftp.SimpleTftpServer(recvDir, tftpPort)
+        // 端口 0 = 系统分配临时端口，彻底避免与文件服务/其他实例的端口冲突
+        val server = com.atlantz.debugassist.net.tftp.SimpleTftpServer(recvDir, 0)
         if (!server.start()) throw IllegalStateException("临时 TFTP 服务器启动失败")
+        val tftpPort = server.localPort
         try {
             val fileName = remotePath.substringAfterLast('/')
             val cred = settings.deviceCred(ip).first()
