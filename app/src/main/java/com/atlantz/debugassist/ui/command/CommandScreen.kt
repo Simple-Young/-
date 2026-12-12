@@ -342,8 +342,13 @@ fun CommandScreen() {
         val gt = gwType ?: run { status = "请选择网关类型"; return }
         val mac = gwMac.trim().uppercase()
         if (channel == "local") {
-            // 直连通道统一连 zigbee 中枢网关 broker（局域网 MQTT 中心），
-            // 命令按 topic 路由到各网关/子设备
+            // zigbee 中枢网关自身的命令固件只从云端会话接收（KCPlugIn 只订阅云端
+            // command/down），发到它本地 broker 不会被执行——强制走云端
+            if (gwType?.protocol == "zigbee") {
+                status = "zigbee 中枢网关自身的命令只从云端接收，请切换「云端-正式/测试」通道下发"
+                return
+            }
+            // PLC / 四寸屏：经 MQTT 接在 zigbee 中枢网关上，命令发中枢 broker 按 topic 路由
             val ip = registry.sessions.value
                 .firstOrNull { it.type == GwType.ZIGBEE }?.ip ?: "192.168.31.201"
             scope.launch {
