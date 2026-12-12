@@ -61,6 +61,10 @@ fun MqttClientScreen(vm: MqttClientViewModel = viewModel(factory = MqttClientVie
     val registry = com.atlantz.debugassist.net.gateway.GatewaySessionRegistry
     val clientIds by registry.clientIds.collectAsState()
     val models by registry.models.collectAsState()
+    val registry2 = com.atlantz.debugassist.net.gateway.GatewaySessionRegistry
+    val clientIdsForBase by registry2.clientIds.collectAsState()
+    val modelsForBase by registry2.models.collectAsState()
+
     // 从收到的消息 topic 反推网关基路径（去掉末段 message/up 等），生成同组的其余 topic 候选
     val discoveredBases = remember(messages) {
         messages.map { it.topic }
@@ -254,6 +258,51 @@ fun MqttClientScreen(vm: MqttClientViewModel = viewModel(factory = MqttClientVie
                     label = { Text("Payload") },
                     modifier = Modifier.fillMaxWidth(),
                 )
+                // -------- 命令模板（后续新命令往 PRESETS 里加即可） --------
+                var presetIdx by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(0) }
+                var joinSeconds by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf("60") }
+                var cmdStatus by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    COMMAND_PRESETS.forEachIndexed { i, preset ->
+                        FilterChip(
+                            selected = presetIdx == i,
+                            onClick = { presetIdx = i },
+                            label = { Text(preset.name) },
+                        )
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = joinSeconds,
+                        onValueChange = { joinSeconds = it.filter { ch -> ch.isDigit() } },
+                        label = { Text("组网时长(秒)") },
+                        modifier = Modifier.width(140.dp),
+                        singleLine = true,
+                    )
+                    Button(onClick = {
+                        val preset = COMMAND_PRESETS[presetIdx]
+                        val base = discoveredBases.firstOrNull { it.startsWith(preset.prefix + "/") }
+                            ?: clientIdsForBase.entries.mapNotNull { (ip, dev) ->
+                                val model = modelsForBase[ip] ?: preset.defaultModel
+                                "${preset.prefix}/${model.replace(".", "_")}/$dev"
+                            }.firstOrNull { it.startsWith(preset.prefix + "/") }
+                        if (base == null) {
+                            cmdStatus = "缺少网关 deviceId：请先在扫描页连接网关或加载网关信息"
+                        } else {
+                            pubTopic = "$base/command/down"
+                            pubPayload = pairingPayload(
+                                model = base.split("/")[1].replace("_", "."),
+                                deviceId = base.split("/")[2],
+                                code = preset.code,
+                                seconds = joinSeconds.toIntOrNull() ?: 60,
+                            )
+                            cmdStatus = "已生成 ${preset.name} 命令（${base.split("/")[2]}），点「发布」下发"
+                        }
+                    }) { Text("生成命令") }
+                }
+                cmdStatus?.let {
+                    Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     QosSelector(pubQos, enabled = true) { pubQos = it }
                     Button(
@@ -369,4 +418,39 @@ private fun MessageRow(m: MqttMessageEvent) {
             )
         }
     }
+}
+
+// ---------------- 命令模板（新增命令在此追加一项即可） ----------------
+
+private data class CommandPreset(
+    val name: String,       // UI 显示名
+    val prefix: String,     // topic 前缀：zhiju / rexense
+    val code: String,       // 协议 code，如 start_plc_join
+    val defaultModel: String,
+)
+
+private val COMMAND_PRESETS = listOf(
+    CommandPreset("PLC 配网", "zhiju", "start_plc_join", "zhiju.gateway.pp2"),
+    CommandPreset("zigbee 配网", "rexense", "start_zigbee_join", "zhiju.gateway.rg002"),
+)
+
+/** rexense 组网命令 payload：sequence = timestamp * 1000，join_second 必须字符串。 */
+private fun pairingPayload(model: String, deviceId: String, code: String, seconds: Int): String {
+    val ts = System.currentTimeMillis()
+    return org.json.JSONObject().apply {
+        put("version", "2.0")
+        put("flowDirection", "0")
+        put("controlType", "control.func")
+        put("messageType", "")
+        put("vendor", "rexense")
+        put("timestamp", ts.toString())
+        put("sequence", (ts * 1000).toString())
+        put("data", org.json.JSONArray().put(org.json.JSONObject().apply {
+            put("model", model)
+            put("parentDeviceId", "")
+            put("deviceId", deviceId)
+            put("code", code)
+            put("value", org.json.JSONObject().put("join_second", seconds.toString()))
+        }))
+    }.toString()
 }
