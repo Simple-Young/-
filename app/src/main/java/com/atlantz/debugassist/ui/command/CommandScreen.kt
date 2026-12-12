@@ -127,10 +127,11 @@ fun CommandScreen() {
         )
         when (cmd.key) {
             "child_list" -> {
-                data.clear()
+                // 固定模板：deviceId/model/parentDeviceId 留空即查询全部子设备
+                data["deviceId"] = ""
+                data["model"] = ""
+                data["parentDeviceId"] = ""
                 data["code"] = "child_list"
-                // 网关固件要求 data[0] 必须带 value（厂商测试包实测为空对象 {}）
-                data["value"] = org.json.JSONObject()
             }
             "rename" -> {
                 if (renameName.isBlank() && renameRoom.isBlank()) {
