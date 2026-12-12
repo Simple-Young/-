@@ -103,6 +103,7 @@ fun CommandScreen() {
     var sceneEntries by rememberSaveable { mutableStateOf("") } // action/launch JSON 数组
     var removeId by rememberSaveable { mutableStateOf("") }
     var joinSeconds by rememberSaveable { mutableStateOf("60") }
+    var channel by rememberSaveable { mutableStateOf("local") }
 
     var topic by rememberSaveable { mutableStateOf("") }
     var payload by rememberSaveable { mutableStateOf("") }
@@ -204,23 +205,54 @@ fun CommandScreen() {
 
     fun send() {
         if (topic.isBlank() || payload.isBlank()) { status = "请先生成命令"; return }
-        scope.launch {
-            if (brokerState != com.atlantz.debugassist.net.broker.BrokerState.RUNNING) {
-                if (!broker.start(1883)) { status = "本地 MQTT 服务端启动失败"; return@launch }
-                com.atlantz.debugassist.service.DebugServerService.start(com.atlantz.debugassist.DebugAssistApp.get())
-            }
-            if (wrapper.state.value != MqttClientState.CONNECTED) {
-                wrapper.connect("127.0.0.1", 1883, null, null)
-                val deadline = System.currentTimeMillis() + 8000
-                while (wrapper.state.value == MqttClientState.CONNECTING && System.currentTimeMillis() < deadline) {
-                    kotlinx.coroutines.delay(200)
+        val g = gw
+        if (channel == "local") {
+            scope.launch {
+                if (brokerState != com.atlantz.debugassist.net.broker.BrokerState.RUNNING) {
+                    if (!broker.start(1883)) { status = "本地 MQTT 服务端启动失败"; return@launch }
+                    com.atlantz.debugassist.service.DebugServerService.start(com.atlantz.debugassist.DebugAssistApp.get())
                 }
+                if (wrapper.state.value != MqttClientState.CONNECTED) {
+                    wrapper.connect("127.0.0.1", 1883, null, null)
+                    val deadline = System.currentTimeMillis() + 8000
+                    while (wrapper.state.value == MqttClientState.CONNECTING && System.currentTimeMillis() < deadline) {
+                        kotlinx.coroutines.delay(200)
+                    }
+                }
+                if (wrapper.state.value != MqttClientState.CONNECTED) {
+                    status = "连接本地 MQTT 服务端失败"; return@launch
+                }
+                wrapper.publishRaw(topic, payload, qos = 1)
+                status = "已本地下发到 $topic"
             }
-            if (wrapper.state.value != MqttClientState.CONNECTED) {
-                status = "连接本地 MQTT 服务端失败"; return@launch
+        } else {
+            // 云端 HTTP API（网页版同款）：POST {clientId, topic, message}
+            val urlStr = if (channel == "formal")
+                "https://platform.ikingcity.com/api/v2/mqtt/cmd/send"
+            else
+                "https://platform-test.ikingcity.com/api/v2/mqtt/cmd/send"
+            scope.launch {
+                status = "云端下发中（$urlStr）..."
+                val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    runCatching {
+                        val body = org.json.JSONObject()
+                            .put("clientId", g?.mac ?: "")
+                            .put("topic", topic)
+                            .put("message", payload)
+                        val conn = java.net.URL(urlStr).openConnection() as java.net.HttpURLConnection
+                        conn.requestMethod = "POST"
+                        conn.doOutput = true
+                        conn.setRequestProperty("Content-Type", "application/json")
+                        conn.connectTimeout = 10000
+                        conn.outputStream.use { it.write(body.toString().toByteArray()) }
+                        val code = conn.responseCode
+                        val resp = (if (code in 200..299) conn.inputStream else conn.errorStream)
+                            ?.bufferedReader()?.readText() ?: ""
+                        "HTTP $code ${resp.take(200)}"
+                    }.getOrElse { "发送失败: ${it.message}" }
+                }
+                status = "云端下发结果：$result"
             }
-            wrapper.publishRaw(topic, payload, qos = 1)
-            status = "已下发到 $topic"
         }
     }
 
@@ -388,12 +420,21 @@ fun CommandScreen() {
                     )
                 }
 
+                // 下发通道：本地 MQTT 或云端 HTTP API（网页版同款接口）
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("下发通道：", style = MaterialTheme.typography.titleSmall)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("local" to "本地 MQTT", "formal" to "云端-正式", "test" to "云端-测试").forEach { (k, label) ->
+                        FilterChip(selected = channel == k, onClick = { channel = k }, label = { Text(label) })
+                    }
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = { genCommand() }) { Text("生成命令") }
                     Button(
                         onClick = { send() },
-                        enabled = topic.isNotBlank() && mqttState != MqttClientState.CONNECTING,
-                    ) { Text("下发") }
+                        enabled = topic.isNotBlank() && (channel != "local" || mqttState != MqttClientState.CONNECTING),
+                    ) { Text(if (channel == "local") "下发" else "云端下发") }
                 }
                 if (topic.isNotBlank()) {
                     Text(
