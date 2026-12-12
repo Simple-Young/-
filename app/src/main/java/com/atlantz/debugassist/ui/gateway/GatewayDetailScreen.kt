@@ -439,12 +439,14 @@ private fun WebTab(vm: GatewayDetailViewModel) {
                     InfoLine("设备总数", "${o.deviceTotal}（在线 ${o.devices.count { it.online }}）")
                     if (gatewayMacZ.isNotBlank()) {
                         OutlinedButton(onClick = {
+                            // MQTT 层 model 用注册表登记值（rg002），productKey 可能是 R101Gateway 不能用于 topic
+                            val mqttModel = models[vm.ip] ?: "zhiju.gateway.rg002"
                             otaTarget = OtaTarget(
                                 targetMac = gatewayMacZ,
-                                targetModel = o.productKey,
+                                targetModel = mqttModel,
                                 parentMac = "",
                                 gatewayMac = gatewayMacZ,
-                                gatewayModel = o.productKey,
+                                gatewayModel = mqttModel,
                                 vendor = "rexense",
                                 zigbeeProto = true,
                                 defaultVersion = versions[vm.ip] ?: o.version,
@@ -559,7 +561,7 @@ private fun WebTab(vm: GatewayDetailViewModel) {
                                                 targetModel = meta?.modelId ?: "",
                                                 parentMac = gatewayMacZ,
                                                 gatewayMac = gatewayMacZ,
-                                                gatewayModel = o.productKey,
+                                                gatewayModel = models[vm.ip] ?: "zhiju.gateway.rg002",
                                                 vendor = "rexense",
                                                 zigbeeProto = true,
                                                 defaultVersion = meta?.version ?: versions[vm.ip] ?: "",
