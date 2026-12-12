@@ -320,6 +320,7 @@ class GatewayDetailViewModel(
                     ?.let { _plcDevices.value = it }
                 com.atlantz.debugassist.net.gateway.GatewaySessionRegistry.setClientId(ip, cached.mqttClientId)
                 com.atlantz.debugassist.net.gateway.GatewaySessionRegistry.setModel(ip, cached.model)
+                com.atlantz.debugassist.net.gateway.GatewaySessionRegistry.setVersion(ip, cached.version)
                 return
             }
         }
@@ -426,6 +427,7 @@ class GatewayDetailViewModel(
                         com.atlantz.debugassist.net.gateway.GatewayInfoCache.plcWifi = _plcWifi.value
                         com.atlantz.debugassist.net.gateway.GatewaySessionRegistry.setClientId(ip, info.mqttClientId)
                         com.atlantz.debugassist.net.gateway.GatewaySessionRegistry.setModel(ip, info.model)
+                        com.atlantz.debugassist.net.gateway.GatewaySessionRegistry.setVersion(ip, info.version)
                     }
                 } finally {
                     server.stop()
@@ -645,6 +647,7 @@ class GatewayDetailViewModel(
                 httpPort = it.httpPort
                 com.atlantz.debugassist.net.gateway.GatewaySessionRegistry.setClientId(ip, it.deviceId)
                 com.atlantz.debugassist.net.gateway.GatewaySessionRegistry.setModel(ip, it.model)
+                com.atlantz.debugassist.net.gateway.GatewaySessionRegistry.setVersion(ip, it.otaVersion)
             }
 
             val cred = settings.deviceCred(ip).first()

@@ -49,6 +49,14 @@ object GatewaySessionRegistry {
         if (!model.isNullOrBlank()) _models.value = _models.value + (ip to model)
     }
 
+    /** 各网关已知固件版本（OTA 升级默认版本号用）。 */
+    private val _versions = MutableStateFlow<Map<String, String>>(emptyMap())
+    val versions: StateFlow<Map<String, String>> = _versions
+
+    fun setVersion(ip: String, version: String?) {
+        if (!version.isNullOrBlank()) _versions.value = _versions.value + (ip to version)
+    }
+
     /** 各网关已知 MAC 地址（连接后主动查询获得），扫描卡片展示用。 */
     private val _macs = MutableStateFlow<Map<String, String>>(emptyMap())
     val macs: StateFlow<Map<String, String>> = _macs

@@ -376,8 +376,28 @@ private fun WebTab(vm: GatewayDetailViewModel) {
     val overview by vm.overview.collectAsState()
     val error by vm.overviewError.collectAsState()
     val loading by vm.overviewLoading.collectAsState()
+    val registry = com.atlantz.debugassist.net.gateway.GatewaySessionRegistry
+    val clientIds by registry.clientIds.collectAsState()
+    val versions by registry.versions.collectAsState()
+    var otaTarget by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<OtaTarget?>(null) }
+    val gatewayMacZ = clientIds[vm.ip] ?: ""
 
     androidx.compose.runtime.LaunchedEffect(Unit) { vm.fetchOverview() }
+
+    otaTarget?.let { t ->
+        OtaUpgradeDialog(
+            targetMac = t.targetMac,
+            targetModel = t.targetModel,
+            parentMac = t.parentMac,
+            gatewayMac = t.gatewayMac,
+            gatewayModel = t.gatewayModel,
+            vendor = t.vendor,
+            zigbeeProto = t.zigbeeProto,
+            defaultVersion = t.defaultVersion,
+            defaultType = t.defaultType,
+            onDismiss = { otaTarget = null },
+        )
+    }
 
     Column(
         modifier = Modifier
@@ -417,6 +437,21 @@ private fun WebTab(vm: GatewayDetailViewModel) {
                     InfoLine("MAC", o.mac)
                     InfoLine("固件版本", o.version)
                     InfoLine("设备总数", "${o.deviceTotal}（在线 ${o.devices.count { it.online }}）")
+                    if (gatewayMacZ.isNotBlank()) {
+                        OutlinedButton(onClick = {
+                            otaTarget = OtaTarget(
+                                targetMac = gatewayMacZ,
+                                targetModel = o.productKey,
+                                parentMac = "",
+                                gatewayMac = gatewayMacZ,
+                                gatewayModel = o.productKey,
+                                vendor = "rexense",
+                                zigbeeProto = true,
+                                defaultVersion = versions[vm.ip] ?: o.version,
+                                defaultType = "app",
+                            )
+                        }) { Text("网关固件升级") }
+                    }
                 }
             }
 
@@ -517,6 +552,27 @@ private fun WebTab(vm: GatewayDetailViewModel) {
                                         else MaterialTheme.colorScheme.outline,
                                         modifier = Modifier.weight(1f),
                                     )
+                                    TextButton(
+                                        onClick = {
+                                            otaTarget = OtaTarget(
+                                                targetMac = d.deviceName,
+                                                targetModel = meta?.modelId ?: "",
+                                                parentMac = gatewayMacZ,
+                                                gatewayMac = gatewayMacZ,
+                                                gatewayModel = o.productKey,
+                                                vendor = "rexense",
+                                                zigbeeProto = true,
+                                                defaultVersion = meta?.version ?: versions[vm.ip] ?: "",
+                                                defaultType = "switch",
+                                            )
+                                        },
+                                        contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
+                                    ) {
+                                        Text(
+                                            "升级",
+                                            style = MaterialTheme.typography.labelSmall,
+                                        )
+                                    }
                                     TextButton(
                                         onClick = { confirmDelete = d.deviceName },
                                         contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
@@ -866,6 +922,26 @@ private fun MqttPairingCard(vm: GatewayDetailViewModel) {
 private fun PlcInfoTab(vm: GatewayDetailViewModel) {
     val info by vm.plcInfo.collectAsState()
     val devices by vm.plcDevices.collectAsState()
+    val registry = com.atlantz.debugassist.net.gateway.GatewaySessionRegistry
+    val clientIds by registry.clientIds.collectAsState()
+    val versions by registry.versions.collectAsState()
+    var otaTarget by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<OtaTarget?>(null) }
+    val gatewayMacP = clientIds[vm.ip] ?: ""
+
+    otaTarget?.let { t ->
+        OtaUpgradeDialog(
+            targetMac = t.targetMac,
+            targetModel = t.targetModel,
+            parentMac = t.parentMac,
+            gatewayMac = t.gatewayMac,
+            gatewayModel = t.gatewayModel,
+            vendor = t.vendor,
+            zigbeeProto = t.zigbeeProto,
+            defaultVersion = t.defaultVersion,
+            defaultType = t.defaultType,
+            onDismiss = { otaTarget = null },
+        )
+    }
     val loading by vm.plcInfoLoading.collectAsState()
     val error by vm.plcInfoError.collectAsState()
 
@@ -922,7 +998,28 @@ private fun PlcInfoTab(vm: GatewayDetailViewModel) {
                     rowDevices.forEach { d ->
                         Card(modifier = Modifier.weight(1f)) {
                             Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(d.name, style = MaterialTheme.typography.labelLarge, maxLines = 2)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(d.name, style = MaterialTheme.typography.labelLarge, maxLines = 2,
+                                        modifier = Modifier.weight(1f))
+                                    TextButton(
+                                        onClick = {
+                                            otaTarget = OtaTarget(
+                                                targetMac = d.mac,
+                                                targetModel = d.model,
+                                                parentMac = gatewayMacP,
+                                                gatewayMac = gatewayMacP,
+                                                gatewayModel = info?.model ?: "zhiju.gateway.pp2",
+                                                vendor = "zhiju",
+                                                zigbeeProto = false,
+                                                defaultVersion = "",
+                                                defaultType = "plc",
+                                            )
+                                        },
+                                        contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
+                                    ) {
+                                        Text("升级", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
                                 Text(
                                     d.mac,
                                     style = MaterialTheme.typography.labelSmall,
@@ -1306,3 +1403,17 @@ private fun MqttTab(vm: GatewayDetailViewModel) {
         }
     }
 }
+
+
+/** OTA 升级弹窗参数（详情页网关/子设备卡片入口）。 */
+private data class OtaTarget(
+    val targetMac: String,
+    val targetModel: String,
+    val parentMac: String,
+    val gatewayMac: String,
+    val gatewayModel: String,
+    val vendor: String,
+    val zigbeeProto: Boolean,
+    val defaultVersion: String,
+    val defaultType: String,
+)
