@@ -83,7 +83,7 @@ fun AppScaffold() {
                     onNavigateDest = { dest ->
                         scope.launch { drawerState.close() }
                         if (dest == Dest.GATEWAY) {
-                            navController.popBackStack(Dest.GATEWAY.route, inclusive = false)
+                            navController.popBackStack(Dest.GATEWAY.route, inclusive = false, saveState = true)
                         } else {
                             navController.navigate(dest.route) {
                                 popUpTo(navController.graph.findStartDestination().id) { saveState = true }
@@ -122,7 +122,7 @@ fun AppScaffold() {
                             onClick = {
                                 if (dest == Dest.GATEWAY) {
                                     // 从详情页点「设备扫描」：直接弹回扫描页
-                                    navController.popBackStack(Dest.GATEWAY.route, inclusive = false)
+                                    navController.popBackStack(Dest.GATEWAY.route, inclusive = false, saveState = true)
                                 } else {
                                     navController.navigate(dest.route) {
                                         popUpTo(navController.graph.findStartDestination().id) {
