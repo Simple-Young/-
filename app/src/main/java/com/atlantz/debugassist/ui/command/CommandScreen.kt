@@ -57,8 +57,7 @@ private val CLOUD_GATEWAY_TYPES = listOf(
 /** MQTT 直连通道：仅支持经 zigbee 中枢网关接入的三种。 */
 private val DIRECT_GATEWAY_TYPES = listOf(
     GatewayTypeOpt("PLC 中枢网关", "plc", "zhiju.gateway.pp2", "zhiju"),
-    // MQTT 层 model 为 R101Gateway（网关订阅/接收日志确认），非心跳展示名 rg002
-    GatewayTypeOpt("Zigbee 中枢网关", "zigbee", "R101Gateway", "rexense"),
+    GatewayTypeOpt("Zigbee 中枢网关", "zigbee", "zhiju.gateway.rg002", "rexense"),
     // 四寸屏本地版面板经 MQTT 接入 zigbee 中枢网关，系统内 model 为 lr10
     GatewayTypeOpt("四寸屏本地版", "panel", "zhiju.switch.lr10", "rexense"),
 )
