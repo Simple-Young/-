@@ -637,8 +637,17 @@ class GatewayDetailViewModel(
 
             when (type) {
                 GwType.PLC -> {
+                    // 会话已登录（如扫描页点击连接过）→ 不再重复发送账号密码，
+                    // 否则会被 shell 当命令执行，产生一堆无用报错
+                    if (telnet.state.value == com.atlantz.debugassist.net.telnet.TelnetState.CONNECTED &&
+                        telnet.loggedIn.value
+                    ) {
+                        return@launch
+                    }
                     telnet.connect(ip, telnetPort())
-                    if (telnet.state.value == com.atlantz.debugassist.net.telnet.TelnetState.CONNECTED) {
+                    if (telnet.state.value == com.atlantz.debugassist.net.telnet.TelnetState.CONNECTED &&
+                        !telnet.loggedIn.value
+                    ) {
                         settings.saveDeviceCred(ip, cred.user, cred.password)
                         delay(1000)
                         telnet.send(cred.user)

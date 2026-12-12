@@ -111,22 +111,25 @@ object DeviceConnector {
                         if (cred.password.isNotBlank()) telnet.send(cred.password)
                         kotlinx.coroutines.delay(1200) // 等 shell 提示符
                         telnet.markLoggedIn()
-                        // 顺手抓取 clientId（即设备 MAC），登记给侧边栏与扫描卡片
-                        val before = telnet.lines.value.size
-                        telnet.send("cat /customer/jinyun/mqtt.info")
-                        kotlinx.coroutines.delay(1200)
-                        // mqtt.info 是无换行的单行 JSON，会滞留在行缓冲；发空行冲刷出来
-                        telnet.send("")
-                        kotlinx.coroutines.delay(600)
-                        val out = telnet.lines.value.drop(before).joinToString("\n")
-                        Regex("\"clientId\"\\s*:\\s*\"([0-9A-Fa-f]{12})\"").find(out)
-                            ?.groupValues?.get(1)?.let { cid ->
-                                GatewaySessionRegistry.setClientId(ip, cid)
-                                // clientId 即设备 MAC（如 4C5A001DEF70 → 4C:5A:00:1D:EF:70）
-                                GatewaySessionRegistry.setMac(
-                                    ip, cid.chunked(2).joinToString(":").uppercase()
-                                )
-                            }
+                        // 顺手抓取 clientId（即设备 MAC），登记给侧边栏与扫描卡片；
+                        // 已经拿到过的不重复发命令
+                        if (GatewaySessionRegistry.clientIds.value[ip] == null) {
+                            val before = telnet.lines.value.size
+                            telnet.send("cat /customer/jinyun/mqtt.info")
+                            kotlinx.coroutines.delay(1200)
+                            // mqtt.info 是无换行的单行 JSON，会滞留在行缓冲；发空行冲刷出来
+                            telnet.send("")
+                            kotlinx.coroutines.delay(600)
+                            val out = telnet.lines.value.drop(before).joinToString("\n")
+                            Regex("\"clientId\"\\s*:\\s*\"([0-9A-Fa-f]{12})\"").find(out)
+                                ?.groupValues?.get(1)?.let { cid ->
+                                    GatewaySessionRegistry.setClientId(ip, cid)
+                                    // clientId 即设备 MAC（如 4C5A001DEF70 → 4C:5A:00:1D:EF:70）
+                                    GatewaySessionRegistry.setMac(
+                                        ip, cid.chunked(2).joinToString(":").uppercase()
+                                    )
+                                }
+                        }
                     }
                 }
                 else -> {
