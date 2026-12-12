@@ -238,6 +238,54 @@ class SshSessionManager {
             }
         }
 
+    /**
+     * SCP 推送（sink 协议，需远端有 scp 程序——OpenWrt 的 dropbear 自带）。
+     * 二进制安全，比 exec stdin 流式写入可靠。
+     */
+    suspend fun scpPut(localFile: java.io.File, remotePath: String): Unit =
+        withContext(Dispatchers.IO) {
+            val c = client ?: throw IllegalStateException("SSH 未连接")
+            val s = c.startSession()
+            try {
+                val remoteDir = remotePath.substringBeforeLast('/')
+                val fileName = remotePath.substringAfterLast('/')
+                val cmd = s.exec("scp -qt '$remoteDir'")
+
+                fun readAck() {
+                    val code = cmd.inputStream.read()
+                    if (code == 0) return
+                    val msg = StringBuilder()
+                    while (true) {
+                        val ch = cmd.inputStream.read()
+                        if (ch < 0 || ch == '\n'.code) break
+                        msg.append(ch.toChar())
+                    }
+                    throw IllegalStateException("scp 失败($code): $msg")
+                }
+
+                readAck() // scp -t 初始应答
+                val header = "C0644 ${localFile.length()} $fileName\n"
+                cmd.outputStream.write(header.toByteArray(Charsets.UTF_8))
+                cmd.outputStream.flush()
+                readAck()
+                val buf = ByteArray(32768)
+                localFile.inputStream().use { input ->
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n <= 0) break
+                        cmd.outputStream.write(buf, 0, n)
+                        cmd.outputStream.flush()
+                    }
+                }
+                cmd.outputStream.write(0) // 数据结束标记
+                cmd.outputStream.flush()
+                readAck()
+                cmd.join()
+            } finally {
+                runCatching { s.close() }
+            }
+        }
+
     /** Fetch a remote file's content over exec `cat` (no SFTP needed). */
     suspend fun fetchFile(remotePath: String, localFile: java.io.File): String =
         withContext(Dispatchers.IO) {

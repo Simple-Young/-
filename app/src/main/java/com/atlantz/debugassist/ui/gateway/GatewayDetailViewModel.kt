@@ -765,43 +765,24 @@ class GatewayDetailViewModel(
     fun installPackage(localFile: File) {
         viewModelScope.launch {
             _busy.value = true
-            var tftpServer: com.atlantz.debugassist.net.tftp.SimpleTftpServer? = null
             try {
-                // SSH exec stdin 推大文件会损坏（opkg 解析段错误），改走 TFTP：
-                // App 起 TFTP 服务器 → 网关 tftp -g 拉取到 /root → opkg install
-                val ctx = DebugAssistApp.get()
-                val tftpDir = java.io.File(ctx.cacheDir, "ipk_tftp").apply {
-                    mkdirs(); listFiles()?.forEach { it.delete() }
-                }
-                localFile.copyTo(java.io.File(tftpDir, localFile.name), overwrite = true)
-                val phoneIp = com.atlantz.debugassist.util.NetUtil.localIpv4Addresses().firstOrNull()
-                    ?: throw IllegalStateException("手机无局域网 IP")
-                val server = com.atlantz.debugassist.net.tftp.SimpleTftpServer(tftpDir, 0)
-                if (!server.start()) throw IllegalStateException("TFTP 服务器启动失败")
-                tftpServer = server
+                // 推送到 /root 目录再安装（SCP 二进制安全传输）
                 val remotePath = "/root/${localFile.name}"
-                ipkLog("TFTP 传输 ${localFile.name} (${localFile.length() / 1024}KB)，网关从 $phoneIp:${server.localPort} 拉取 ...")
-                ssh.execCmd(
-                    "cd /root && tftp -g -r '${localFile.name}' $phoneIp ${server.localPort} 2>/dev/null"
-                )
-                // 等待传输完成（大文件多等几轮）并校验大小
-                var remoteSize = -1L
-                for (i in 1..10) {
-                    kotlinx.coroutines.delay(1500)
-                    val out = ssh.execCmd("wc -c < '$remotePath' 2>/dev/null").trim()
-                    remoteSize = out.toLongOrNull() ?: -1L
-                    if (remoteSize == localFile.length()) break
-                }
+                ipkLog("SCP 传输 ${localFile.name} (${localFile.length() / 1024}KB) 到 $remotePath ...")
+                ssh.scpPut(localFile, remotePath)
+                // 校验远端大小
+                val remoteSize = ssh.execCmd("wc -c < '$remotePath' 2>/dev/null").trim().toLongOrNull() ?: -1L
                 if (remoteSize != localFile.length()) {
                     throw IllegalStateException("传输不完整（远端 $remoteSize / 本地 ${localFile.length()} 字节）")
                 }
                 ipkLog("传输完成，校验通过，执行 opkg install $remotePath ...")
+                // 清理段错误残留的 opkg 锁
+                ssh.execCmd("rm -f /var/lock/opkg.lock")
                 val out = ssh.execCmd("opkg install $remotePath").trim()
                 ipkLog(out.ifBlank { "opkg install 完成" })
             } catch (e: Exception) {
                 ipkLog("安装失败: ${e.message}")
             } finally {
-                tftpServer?.stop()
                 _busy.value = false
             }
         }
