@@ -514,22 +514,27 @@ private fun WebTab(vm: GatewayDetailViewModel) {
                             }
                         }
 
-                        // 插件 MQTT 连接信息（gateway.db PluginConfInfo）
-                        val pluginMqtt by vm.pluginMqttInfo.collectAsState()
-                        if (pluginMqtt.isNotEmpty()) {
-                            Text("MQTT 连接信息", style = MaterialTheme.typography.labelMedium)
-                            val labels = linkedMapOf(
-                                "p_mqtt_host" to "服务器",
-                                "p_mqtt_port" to "端口",
-                                "p_client_id" to "Client ID",
-                                "p_device_id" to "Device ID",
-                                "p_secure_key" to "Secure Key",
-                                "p_http_url" to "授权 URL",
-                            )
-                            labels.forEach { (key, label) ->
-                                pluginMqtt[key]?.let { v ->
-                                    InfoLine(label, v)
-                                }
+                    }
+                }
+            }
+
+            // MQTT 连接信息（gateway.db PluginConfInfo）——独立卡片，不依赖插件列表
+            val pluginMqtt by vm.pluginMqttInfo.collectAsState()
+            if (pluginMqtt.isNotEmpty()) {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("MQTT 连接信息", style = MaterialTheme.typography.titleSmall)
+                        val labels = linkedMapOf(
+                            "p_mqtt_host" to "服务器",
+                            "p_mqtt_port" to "端口",
+                            "p_client_id" to "Client ID",
+                            "p_device_id" to "Device ID",
+                            "p_secure_key" to "Secure Key",
+                            "p_http_url" to "授权 URL",
+                        )
+                        labels.forEach { (key, label) ->
+                            pluginMqtt[key]?.let { v ->
+                                InfoLine(label, v)
                             }
                         }
                     }
@@ -538,11 +543,15 @@ private fun WebTab(vm: GatewayDetailViewModel) {
 
             // 子设备卡片（两列一排；版本/添加时间/厂商/模组ID 来自两个数据库）
             val deviceMeta by vm.deviceMeta.collectAsState()
+            val dbMetaStatus by vm.dbMetaStatus.collectAsState()
             var confirmDelete by rememberSaveable { mutableStateOf<String?>(null) }
             Text(
                 "子设备 (${o.deviceTotal})  在线 ${o.devices.count { it.online }} / 离线 ${o.devices.count { !it.online }}",
                 style = MaterialTheme.typography.titleSmall,
             )
+            dbMetaStatus?.let {
+                Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
+            }
             o.devices.chunked(2).forEach { rowDevices ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),

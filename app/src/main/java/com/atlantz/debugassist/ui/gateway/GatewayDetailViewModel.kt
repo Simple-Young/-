@@ -141,6 +141,9 @@ class GatewayDetailViewModel(
     private val _deviceMeta = MutableStateFlow<Map<String, DeviceDbMeta>>(emptyMap())
     val deviceMeta: StateFlow<Map<String, DeviceDbMeta>> = _deviceMeta
 
+    private val _dbMetaStatus = MutableStateFlow<String?>(null)
+    val dbMetaStatus: StateFlow<String?> = _dbMetaStatus
+
     /**
      * Download gateway.db + database_rexsdk and merge per-device metadata the
      * HTTP API doesn't provide:
@@ -223,6 +226,10 @@ class GatewayDetailViewModel(
             }
             _pluginMqttInfo.value = mqttInfo
             db.close()
+        }.onFailure {
+            // 数据库无表/拉取失败（升级后重建中）：给出可理解的提示
+            _deviceMeta.value = emptyMap()
+            _dbMetaStatus.value = "网关数据库暂无 MQTT/设备元数据（升级后重建中），稍后点刷新重试"
         }
     }
 
