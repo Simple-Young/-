@@ -81,7 +81,8 @@ class FileServerHttpd(
     private fun serveFile(f: File): Response {
         val mime = guessMime(f)
         return try {
-            newChunkedResponse(Response.Status.OK, mime, FileInputStream(f))
+            // 固定长度响应（带 Content-Length）：网关等嵌入式 curl 不支持 chunked 编码
+            newFixedLengthResponse(Response.Status.OK, mime, FileInputStream(f), f.length())
         } catch (e: Exception) {
             newFixedLengthResponse(Response.Status.INTERNAL_ERROR, MIME_PLAINTEXT, "Read error\n")
         }
