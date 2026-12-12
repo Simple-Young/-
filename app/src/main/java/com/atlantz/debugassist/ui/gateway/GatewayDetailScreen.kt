@@ -993,6 +993,26 @@ private fun PlcInfoTab(vm: GatewayDetailViewModel) {
                     InfoLine("厂商", o.vendor)
                     InfoLine("版本号", o.version)
                     InfoLine("子设备数", "${devices.size}")
+                    OutlinedButton(onClick = {
+                        otaTarget = OtaTarget(
+                            targetMac = gatewayMacP,
+                            targetModel = o.model,
+                            parentMac = "",
+                            gatewayMac = gatewayMacP,
+                            gatewayModel = o.model,
+                            vendor = "zhiju",
+                            zigbeeProto = false,
+                            defaultVersion = versions[vm.ip] ?: o.version,
+                            defaultType = "app",
+                        )
+                    }) { Text("网关固件升级（MQTT 直连）") }
+                    if (gatewayMacP.isBlank()) {
+                        Text(
+                            "提示：MAC 未知时请先点「刷新」加载网关信息。",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.outline,
+                        )
+                    }
                 }
             }
 
