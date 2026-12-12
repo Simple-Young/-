@@ -285,12 +285,12 @@ class GatewayDetailViewModel(
                         "grep -E 'ssid=' /customer/jinyun/wifi/wpa_supplicant.conf > /tmp/gw_wifi.txt 2>/dev/null; " +
                         "ifconfig wlan0 > /tmp/gw_if.txt 2>/dev/null; ifconfig eth0 >> /tmp/gw_if.txt 2>/dev/null; " +
                         "cp /customer/jinyun/data/lme_devices.db /tmp/gw_snap.db 2>/dev/null; " +
-                        "tftp -p -l /tmp/gw_ver.txt $phoneIp $tftpPort; " +
-                        "tftp -p -l /tmp/gw_mqtt.info $phoneIp $tftpPort; " +
-                        "tftp -p -l /tmp/gw_product.info $phoneIp $tftpPort; " +
-                        "tftp -p -l /tmp/gw_wifi.txt $phoneIp $tftpPort; " +
-                        "tftp -p -l /tmp/gw_if.txt $phoneIp $tftpPort; " +
-                        "tftp -p -l /tmp/gw_snap.db $phoneIp $tftpPort"
+                        "tftp -b 4096 -p -l /tmp/gw_ver.txt $phoneIp $tftpPort; " +
+                        "tftp -b 4096 -p -l /tmp/gw_mqtt.info $phoneIp $tftpPort; " +
+                        "tftp -b 4096 -p -l /tmp/gw_product.info $phoneIp $tftpPort; " +
+                        "tftp -b 4096 -p -l /tmp/gw_wifi.txt $phoneIp $tftpPort; " +
+                        "tftp -b 4096 -p -l /tmp/gw_if.txt $phoneIp $tftpPort; " +
+                        "tftp -b 4096 -p -l /tmp/gw_snap.db $phoneIp $tftpPort"
                     val all = com.atlantz.debugassist.net.telnet.TelnetSessionManager.oneShotBatch(
                         ip, telnetPort(), cred.user, cred.password, listOf(combined),
                         collectMs = 20000,
@@ -450,7 +450,7 @@ class GatewayDetailViewModel(
                 ?: SettingsRepository.DeviceCred(ip, defaultUser(), defaultPassword())
             // 运行中的库文件可能正被写入，先 cp 出一致性快照再推（快照静态不会被改）
             val cmd = "cp '$remotePath' /tmp/gw_snap.db 2>/dev/null; " +
-                "tftp -p -l /tmp/gw_snap.db $phoneIp $tftpPort"
+                "tftp -b 4096 -p -l /tmp/gw_snap.db $phoneIp $tftpPort"
             val cred2 = cred // telnet 命令（fire-and-forget，tftp 自己完成传输）
             com.atlantz.debugassist.net.telnet.TelnetSessionManager.oneShotExec(
                 ip, telnetPort(), cred.user, cred.password, cmd,

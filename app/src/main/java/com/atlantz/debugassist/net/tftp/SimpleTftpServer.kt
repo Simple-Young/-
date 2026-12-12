@@ -88,6 +88,7 @@ class SimpleTftpServer(
         const val OP_DATA = 3
         const val OP_ACK = 4
         const val OP_ERR = 5
+        const val OP_OACK = 6
         const val BLOCK = 512
         const val TIMEOUT_MS = 2000
         const val MAX_RETRIES = 6
@@ -113,7 +114,7 @@ class SimpleTftpServer(
         }
     }
 
-    /** Request format: opcode(2) filename(0) mode(0). */
+    /** Request format: opcode(2) filename(0) mode(0) [option(0) value(0)]... (RFC 2347/2348). */
     private fun handleRequest(pkt: DatagramPacket, op: Int) {
         val data = pkt.data
         var i = 2
@@ -124,6 +125,23 @@ class SimpleTftpServer(
         val modeSb = StringBuilder()
         while (i < pkt.length && data[i] != 0.toByte()) modeSb.append(data[i++].toInt().toChar())
         val mode = modeSb.toString().lowercase(Locale.US)
+        i++ // skip NUL after mode
+
+        // RFC 2348 blksize option (busybox tftp -b N). Only blksize is needed here.
+        var blksize = BLOCK
+        while (i + 1 < pkt.length) {
+            val optSb = StringBuilder()
+            while (i < pkt.length && data[i] != 0.toByte()) optSb.append(data[i++].toInt().toChar())
+            i++
+            val valSb = StringBuilder()
+            while (i < pkt.length && data[i] != 0.toByte()) valSb.append(data[i++].toInt().toChar())
+            i++
+            if (optSb.toString().equals("blksize", ignoreCase = true)) {
+                valSb.toString().toIntOrNull()?.let { requested ->
+                    if (requested in 8..65464) blksize = requested
+                }
+            }
+        }
 
         val safeName = filename.replace("\\", "/").substringAfterLast('/')
         if (safeName.contains("..") || safeName.startsWith('.')) {
@@ -147,8 +165,9 @@ class SimpleTftpServer(
                 transferOut(pkt.address, pkt.port, file, safeName)
             }
             OP_WRQ -> {
-                log("PUT $safeName -> ${pkt.address.hostAddress}")
-                transferIn(pkt.address, pkt.port, file, safeName)
+                log("PUT $safeName -> ${pkt.address.hostAddress}" +
+                    (if (blksize != BLOCK) " (blksize=$blksize)" else ""))
+                transferIn(pkt.address, pkt.port, file, safeName, blksize)
             }
         }
     }
@@ -199,16 +218,33 @@ class SimpleTftpServer(
         }
     }
 
-    /** Receive a file: ACK each DATA block; first block number is 1 for RRQ/WRQ handshake (ACK of block 0 for WRQ). */
-    private fun transferIn(addr: InetAddress, clientPort: Int, file: File, name: String) {
+    /** Receive a file: ACK each DATA block; first block number is 1 for RRQ/WRQ handshake (ACK/OACK of block 0 for WRQ). */
+    private fun transferIn(
+        addr: InetAddress,
+        clientPort: Int,
+        file: File,
+        name: String,
+        blksize: Int = BLOCK,
+    ) {
         try {
             DatagramSocket().use { sock ->
                 FileOutputStream(file).use { output ->
-                    val ack0 = byteArrayOf(0, OP_ACK.toByte(), 0, 0)
-                    sock.send(DatagramPacket(ack0, ack0.size, addr, clientPort)) // ACK block 0
+                    if (blksize != BLOCK) {
+                        // RFC 2348: OACK the negotiated blksize; client sends DATA block 1 next.
+                        val opt = "blksize".toByteArray(Charsets.US_ASCII)
+                        val num = blksize.toString().toByteArray(Charsets.US_ASCII)
+                        val oack = ByteArray(2 + opt.size + 1 + num.size + 1)
+                        oack[0] = 0; oack[1] = OP_OACK.toByte()
+                        System.arraycopy(opt, 0, oack, 2, opt.size)
+                        System.arraycopy(num, 0, oack, 3 + opt.size, num.size)
+                        sock.send(DatagramPacket(oack, oack.size, addr, clientPort))
+                    } else {
+                        val ack0 = byteArrayOf(0, OP_ACK.toByte(), 0, 0)
+                        sock.send(DatagramPacket(ack0, ack0.size, addr, clientPort)) // ACK block 0
+                    }
                     var expect = 1
                     var receivedTotal = 0L
-                    val buf = ByteArray(516)
+                    val buf = ByteArray(4 + blksize)
                     while (true) {
                         val resp = DatagramPacket(buf, buf.size)
                         try {
@@ -229,7 +265,7 @@ class SimpleTftpServer(
                             receivedTotal += len
                             val ack = byteArrayOf(0, OP_ACK.toByte(), d[2], d[3])
                             sock.send(DatagramPacket(ack, ack.size, resp.address, resp.port))
-                            if (len < BLOCK) {
+                            if (len < blksize) {
                                 output.flush()
                                 log("PUT $name 完成 ($receivedTotal B)")
                                 return
