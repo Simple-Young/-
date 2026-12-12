@@ -646,7 +646,10 @@ class GatewayDetailViewModel(
                 mqttPort = it.mqttPort
                 httpPort = it.httpPort
                 com.atlantz.debugassist.net.gateway.GatewaySessionRegistry.setClientId(ip, it.deviceId)
-                com.atlantz.debugassist.net.gateway.GatewaySessionRegistry.setModel(ip, it.model)
+                // zigbee 中枢网关的 MQTT 层 model 是 R101Gateway（非心跳展示名 rg002）
+                com.atlantz.debugassist.net.gateway.GatewaySessionRegistry.setModel(
+                    ip, if (it.model == "zhiju.gateway.rg002") "R101Gateway" else it.model
+                )
                 com.atlantz.debugassist.net.gateway.GatewaySessionRegistry.setVersion(ip, it.otaVersion)
             }
 

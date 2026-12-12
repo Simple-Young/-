@@ -169,7 +169,7 @@ object DeviceConnector {
                                 if (GatewaySessionRegistry.clientIds.value[ip] == null) {
                                     GatewaySessionRegistry.setClientId(ip, mac.replace(":", ""))
                                 }
-                                GatewaySessionRegistry.setModel(ip, "zhiju.gateway.rg002")
+                                GatewaySessionRegistry.setModel(ip, "R101Gateway")
                             }
                     }
                 }
