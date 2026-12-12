@@ -48,6 +48,17 @@ object GatewaySessionRegistry {
 }
 
 /**
+ * 跨页面网关信息缓存：网关详情页销毁重建（如 zigbee ↔ plc 来回切换）后
+ * 直接复用，避免重新 telnet/SSH 拉取。存 Any? 以解耦 UI 层数据类型。
+ */
+object GatewayInfoCache {
+    var plcInfo: Any? = null        // GatewayDetailViewModel.PlcGatewayInfo
+    var plcWifi: Any? = null        // GatewayDetailViewModel.PlcWifiInfo
+    var plcDevices: List<Any> = emptyList() // List<PlcDeviceCard>
+    var overview: Any? = null       // net.gateway.GatewayOverview
+}
+
+/**
  * 网关 MQTT 劫持（重定向到 App 内嵌 broker）状态注册表。
  * 在「MQTT 服务端」页集中展示所有被劫持的网关并可一键恢复。
  */

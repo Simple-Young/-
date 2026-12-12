@@ -94,7 +94,12 @@ class GatewayDetailViewModel(
     val overviewLoading: StateFlow<Boolean> = _overviewLoading
 
     fun fetchOverview(force: Boolean = false) {
+        val cache = com.atlantz.debugassist.net.gateway.GatewayInfoCache
         if (!force && _overview.value != null) return // 已加载过，保持缓存
+        if (!force && cache.overview != null) { // 页面重建 → 全局缓存恢复
+            (cache.overview as? com.atlantz.debugassist.net.gateway.GatewayOverview)
+                ?.let { _overview.value = it; return }
+        }
         viewModelScope.launch {
             _overviewLoading.value = true
             _overviewError.value = null
@@ -102,6 +107,7 @@ class GatewayDetailViewModel(
                 // 插件 MQTT 连接信息与设备元数据需 SSH 拉 gateway.db
                 if (type != GwType.PLC) ensureTerminal()
                 _overview.value = api.fetchOverview()
+                com.atlantz.debugassist.net.gateway.GatewayInfoCache.overview = _overview.value
                 enrichDevicesFromDb()
             } catch (e: Exception) {
                 _overviewError.value = "获取失败: ${e.message}（确认网关 Web 服务在 :8080）"
@@ -281,13 +287,28 @@ class GatewayDetailViewModel(
     val plcRedirectState: StateFlow<String?> = _plcRedirectState
 
     /** 加载 PLC 网关信息：登录一次，网关侧 TFTP 推送全部文件到手机，本地解包分析。
-     *  已成功加载过则直接复用缓存（仅刷新按钮 force=true 才重新拉取）。 */
+     *  已成功加载过则直接复用缓存（本 VM 或全局缓存，仅刷新按钮 force=true 才重新拉取）。 */
     fun loadPlcGatewayInfo(force: Boolean = false) {
         val existing = _plcInfo.value
-        if (!force && existing != null &&
+        if (existing != null &&
             (existing.model.isNotBlank() || existing.mqttHost.isNotBlank() ||
                 existing.version != "未知")
-        ) return
+        ) {
+            if (!force) return
+        } else {
+            // 本 VM 没有数据（页面销毁重建过）→ 从全局缓存恢复，不重新拉取
+            val cached = com.atlantz.debugassist.net.gateway.GatewayInfoCache.plcInfo as? PlcGatewayInfo
+            if (!force && cached != null &&
+                (cached.model.isNotBlank() || cached.mqttHost.isNotBlank() || cached.version != "未知")
+            ) {
+                _plcInfo.value = cached
+                (com.atlantz.debugassist.net.gateway.GatewayInfoCache.plcWifi as? PlcWifiInfo)
+                    ?.let { _plcWifi.value = it }
+                (com.atlantz.debugassist.net.gateway.GatewayInfoCache.plcDevices as? List<PlcDeviceCard>)
+                    ?.let { _plcDevices.value = it }
+                return
+            }
+        }
         viewModelScope.launch {
             _plcInfoLoading.value = true
             _plcInfoError.value = null
@@ -369,11 +390,12 @@ class GatewayDetailViewModel(
                     if (snap.exists() && snap.length() > 0) {
                         enrichPlcDevicesFromDb(snap)
                         plcDbSnapshot = snap
+                        com.atlantz.debugassist.net.gateway.GatewayInfoCache.plcDevices = _plcDevices.value
                     }
 
                     // 只有真拿到了合并文件才覆盖；失败时保留旧数据（不把好数据洗成空）
                     if (infoRaw.isNotBlank() || _plcInfo.value == null) {
-                        _plcInfo.value = PlcGatewayInfo(
+                        val info = PlcGatewayInfo(
                             version = version,
                             model = jf(productJson, "modelCode"),
                             vendor = jf(productJson, "vendorCode"),
@@ -384,7 +406,10 @@ class GatewayDetailViewModel(
                             mqttClientId = jf(mqttJson, "clientId"),
                             mosquittoLines = emptyList(),
                         )
+                        _plcInfo.value = info
                         _plcWifi.value = PlcWifiInfo(ssid, wifiIp, wifiMac, ethIp, ethMac)
+                        com.atlantz.debugassist.net.gateway.GatewayInfoCache.plcInfo = info
+                        com.atlantz.debugassist.net.gateway.GatewayInfoCache.plcWifi = _plcWifi.value
                     }
                 } finally {
                     server.stop()
