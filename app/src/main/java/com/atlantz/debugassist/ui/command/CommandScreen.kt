@@ -22,6 +22,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -29,70 +30,170 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.atlantz.debugassist.net.gateway.GatewaySessionRegistry
 import com.atlantz.debugassist.net.mqtt.MqttClientState
-import com.atlantz.debugassist.net.scan.GwType
 import kotlinx.coroutines.launch
 
-// ---------------- 命令定义（新增命令在此追加一项 + buildCommand 分支） ----------------
+// ---------------- 网关类型（网页版同款清单） ----------------
 
-private data class CommandDef(
-    val name: String,          // UI 显示名
-    val key: String,           // 内部标识
-    val needsTarget: Boolean = false,   // 需要选择 网关/子设备 目标
-    val needsSubDevice: Boolean = false,
+private data class GatewayTypeOpt(
+    val label: String, val protocol: String, val model: String, val vendor: String,
 )
 
+private val GATEWAY_TYPES = listOf(
+    GatewayTypeOpt("PLC 网关（一代）", "plc", "zhiju.gateway.pp1", "zhiju"),
+    GatewayTypeOpt("二代 PLC 中枢/从网关", "plc", "zhiju.gateway.pp2", "zhiju"),
+    GatewayTypeOpt("Zigbee 网关（rg4100）", "zigbee", "rexense.gateway.rg4100_v6", "rexense"),
+    GatewayTypeOpt("二代 Zigbee 中枢网关", "zigbee", "zhiju.gateway.rg002", "rexense"),
+    GatewayTypeOpt("翼数蓝牙网关", "bluetooth", "zhiju.gateway.ble", "zhiju"),
+    GatewayTypeOpt("WiFi 直连设备", "wifi", "", "zhiju"),
+)
+
+// ---------------- 子设备类型（随网关类型联动） ----------------
+
+private data class DeviceTypeOpt(
+    val label: String, val model: String, val isGateway: Boolean, val type: String,
+)
+
+private val GATEWAY_SELF = DeviceTypeOpt("网关（网关自身）", "", true, "")
+private val DEVICE_CUSTOM = DeviceTypeOpt("自定义", "", false, "")
+
+private val PLC_DEVICES = listOf(
+    GATEWAY_SELF, DEVICE_CUSTOM,
+    DeviceTypeOpt("PLC 一键开关", "zhiju.switch.px1k1", false, "plc"),
+    DeviceTypeOpt("PLC 二键开关", "zhiju.switch.px1k2", false, "plc"),
+    DeviceTypeOpt("PLC 三键开关", "zhiju.switch.px1k3", false, "plc"),
+    DeviceTypeOpt("PLC 四键开关", "zhiju.switch.px1k4", false, "plc"),
+)
+
+private val ZIGBEE_DEVICES = listOf(
+    GATEWAY_SELF, DEVICE_CUSTOM,
+    DeviceTypeOpt("L系列一键拉斐开关", "rexense.laffey.switch1.d8", false, "switch"),
+    DeviceTypeOpt("L系列二键拉斐开关", "rexense.laffey.switch2.d8", false, "switch"),
+    DeviceTypeOpt("L系列三键拉斐开关", "rexense.laffey.switch3.d8", false, "switch"),
+    DeviceTypeOpt("L系列四键拉斐开关", "rexense.laffey.switch4.d8", false, "switch"),
+    DeviceTypeOpt("M系列一键拉斐开关", "rexense.laffey.switch1.d8b", false, "switch"),
+    DeviceTypeOpt("M系列二键拉斐开关", "rexense.laffey.switch2.d8b", false, "switch"),
+    DeviceTypeOpt("M系列三键拉斐开关", "rexense.laffey.switch3.d8b", false, "switch"),
+    DeviceTypeOpt("M系列四键拉斐开关", "rexense.laffey.switch4.d8b", false, "switch"),
+    DeviceTypeOpt("H系列一键拉斐开关", "rexense.laffey.switch1.d9", false, "switch"),
+    DeviceTypeOpt("H系列二键拉斐开关", "rexense.laffey.switch2.d9", false, "switch"),
+    DeviceTypeOpt("H系列三键拉斐开关", "rexense.laffey.switch3.d9", false, "switch"),
+    DeviceTypeOpt("H系列四键拉斐开关", "rexense.laffey.switch4.d9", false, "switch"),
+    DeviceTypeOpt("Zigbee 三合一温控器", "rexense.laffey.thermostat7.d8", false, ""),
+    DeviceTypeOpt("Zigbee 空调网关", "rexense.zhonghong.airrtc.b18k", false, ""),
+    DeviceTypeOpt("Zigbee 240W 灯驱", "zhiju.light.ztl24", false, "light"),
+    DeviceTypeOpt("Zigbee 12W 灯驱", "zhiju.light.rhtl12", false, "light"),
+    DeviceTypeOpt("Zigbee 卷帘电机x2 老版", "zhiju.curtain_motor.rhdm25", false, "curtain"),
+    DeviceTypeOpt("Zigbee 卷帘电机x2 新版", "zhiju.curtain.rhdm25", false, "curtain"),
+    DeviceTypeOpt("智居窗帘电机D1", "rexense.dooya.curtain.dt82tn", false, "curtain"),
+)
+
+private val WIFI_DEVICES = listOf(
+    GATEWAY_SELF, DEVICE_CUSTOM,
+    DeviceTypeOpt("3M 净水器", "zhiju.waterpuri.wm1", true, ""),
+    DeviceTypeOpt("金云红外宝", "zhiju.ir.wm1", true, ""),
+    DeviceTypeOpt("金云晾衣架", "zhiju.airer.wl1m24", true, ""),
+    DeviceTypeOpt("金云门锁", "wifi_gateway", true, ""),
+)
+
+private val BT_DEVICES = listOf(
+    GATEWAY_SELF, DEVICE_CUSTOM,
+    DeviceTypeOpt("3M 净水器（蓝牙）", "zhiju.waterpuri.wm1", true, ""),
+)
+
+private fun devicesFor(protocol: String): List<DeviceTypeOpt> = when (protocol) {
+    "plc" -> PLC_DEVICES
+    "zigbee" -> ZIGBEE_DEVICES
+    "wifi" -> WIFI_DEVICES
+    "bluetooth" -> BT_DEVICES
+    else -> listOf(GATEWAY_SELF, DEVICE_CUSTOM)
+}
+
+// ---------------- 命令（新增命令在此追加 + genCommand 分支） ----------------
+
+private data class CommandDef(val name: String, val key: String)
+
 private val COMMANDS = listOf(
-    CommandDef("查询网关设备列表", "child_list"),
-    CommandDef("设备重命名", "rename", needsTarget = true),
-    CommandDef("查询子设备版本", "query.ota_version", needsTarget = true, needsSubDevice = true),
-    CommandDef("OTA 升级", "ota", needsTarget = true, needsSubDevice = true),
+    CommandDef("OTA 升级", "ota"),
+    CommandDef("设备重命名", "rename"),
+    CommandDef("查询子设备版本", "query.ota_version"),
     CommandDef("场景添加", "scene.add"),
     CommandDef("场景删除", "scene.remove"),
     CommandDef("删除双控", "double.remove"),
-    CommandDef("PLC 配网", "pairing"),
+    CommandDef("查询网关设备列表", "child_list"),
+    CommandDef("配网", "pairing"),
 )
+
+// ---------------- 通用只读下拉 ----------------
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
+private fun SelectField(
+    label: String,
+    selected: String,
+    options: List<String>,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    ExposedDropdownMenuBox(
+        expanded = expanded,
+        onExpandedChange = { expanded = it },
+        modifier = modifier,
+    ) {
+        OutlinedTextField(
+            value = selected,
+            onValueChange = {},
+            readOnly = true,
+            label = { Text(label) },
+            singleLine = true,
+            modifier = Modifier
+                .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                .fillMaxWidth(),
+            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
+        )
+        ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            options.forEachIndexed { i, opt ->
+                DropdownMenuItem(
+                    text = { Text(opt, style = MaterialTheme.typography.bodySmall) },
+                    onClick = { onSelect(i); expanded = false },
+                )
+            }
+        }
+    }
+}
+
+@Composable
 fun CommandScreen() {
     val registry = GatewaySessionRegistry
-    val sessions by registry.sessions.collectAsState()
     val clientIds by registry.clientIds.collectAsState()
     val models by registry.models.collectAsState()
-    val hijacked by com.atlantz.debugassist.net.gateway.MqttHijackRegistry.hijacked.collectAsState()
-    val scope = rememberCoroutineScope()
 
     val wrapper = remember { com.atlantz.debugassist.net.mqtt.MqttClientWrapper() }
     val mqttState by wrapper.state.collectAsState()
     val messages by wrapper.messages.collectAsState()
+    val scope = rememberCoroutineScope()
 
-    // 网关下拉：已连接且已知 clientId 的网关
-    data class GwOption(val ip: String, val label: String, val mac: String, val model: String, val prefix: String, val vendor: String)
-    val gwOptions = sessions.mapNotNull { s ->
-        val mac = clientIds[s.ip] ?: return@mapNotNull null
-        val model = models[s.ip] ?: if (s.type == GwType.PLC) "zhiju.gateway.pp2" else "zhiju.gateway.rg002"
-        val prefix = if (s.type == GwType.PLC) "zhiju" else "rexense"
-        GwOption(s.ip, "${mac}（${s.ip}）", mac, model, prefix, prefix)
-    }
-
-    var gwIdx by rememberSaveable { mutableStateOf(0) }
-    val gw = gwOptions.getOrNull(gwIdx)
-
-    var cmdIdx by rememberSaveable { mutableStateOf(0) }
+    // ---- 四个下拉 ----
+    var cmdIdx by rememberSaveable { mutableStateOf(6) } // 默认查询网关设备列表
     val cmd = COMMANDS[cmdIdx]
+    var envIdx by rememberSaveable { mutableStateOf(0) } // 正式环境
+    var gwIdx by rememberSaveable { mutableStateOf(-1) } // -1 = 未选
+    var devIdx by rememberSaveable { mutableStateOf(0) } // 默认网关自身
+    val gwType = GATEWAY_TYPES.getOrNull(gwIdx)
+    val devices = devicesFor(gwType?.protocol ?: "")
+    if (devIdx >= devices.size) devIdx = 0
+    val devType = devices.getOrNull(devIdx) ?: GATEWAY_SELF
 
-    // 目标：网关 / 子设备
-    var targetSub by rememberSaveable { mutableStateOf(false) }
-    // 参数
+    // ---- 参数 ----
+    var gwMac by rememberSaveable { mutableStateOf("") }
     var subMac by rememberSaveable { mutableStateOf("") }
-    var subModel by rememberSaveable { mutableStateOf("") }
-    var devType by rememberSaveable { mutableStateOf("switch") }
+    var subModelCustom by rememberSaveable { mutableStateOf("") }
+    var customType by rememberSaveable { mutableStateOf("") }
     var renameName by rememberSaveable { mutableStateOf("") }
     var renameRoom by rememberSaveable { mutableStateOf("") }
     var fwUrl by rememberSaveable { mutableStateOf("") }
@@ -100,39 +201,47 @@ fun CommandScreen() {
     var sceneId by rememberSaveable { mutableStateOf("") }
     var sceneName by rememberSaveable { mutableStateOf("") }
     var sceneCond by rememberSaveable { mutableStateOf("and") }
-    var sceneEntries by rememberSaveable { mutableStateOf("") } // action/launch JSON 数组
+    var sceneEntries by rememberSaveable { mutableStateOf("") }
     var removeId by rememberSaveable { mutableStateOf("") }
     var joinSeconds by rememberSaveable { mutableStateOf("60") }
     var channel by rememberSaveable { mutableStateOf("formal") }
+
+    // 选网关类型时，自动从已连接网关里匹配 MAC（可直接改）
+    val matchedMac = remember(gwIdx, clientIds, models) {
+        if (gwType == null) "" else
+            clientIds.entries.firstOrNull { (ip, mac) -> models[ip] == gwType.model }?.value ?: ""
+    }
+    LaunchedEffect(matchedMac) {
+        if (matchedMac.isNotBlank()) gwMac = matchedMac
+    }
+
+    val isGatewayTarget = devType.isGateway
+    val devTag = if (devType.label == "自定义") customType else devType.type
+    val zigbeeProto = gwType?.protocol == "zigbee"
 
     var topic by rememberSaveable { mutableStateOf("") }
     var payload by rememberSaveable { mutableStateOf("") }
     var status by rememberSaveable { mutableStateOf("") }
 
-
     fun genCommand() {
-        val g = gw ?: run { status = "缺少网关信息：请先在扫描页连接网关并加载网关信息"; return }
-        val targetMac = if (targetSub) subMac.trim().uppercase() else g.mac
-        val targetModel = if (targetSub) subModel.trim() else g.model
-        val parent = if (targetSub) g.mac else ""
-        if (targetSub && (targetMac.isBlank() || targetModel.isBlank())) {
-            status = "请填写子设备 MAC 和 model"; return
+        val gt = gwType ?: run { status = "请选择网关类型"; return }
+        val mac = gwMac.trim().uppercase()
+        if (mac.isBlank()) { status = "请填写网关 MAC（已连接的网关会自动带出）"; return }
+        val targetMac = if (isGatewayTarget) mac else subMac.trim().uppercase()
+        val targetModel = if (isGatewayTarget) gt.model
+            else if (devType.label == "自定义") subModelCustom else devType.model
+        val parent = if (isGatewayTarget) "" else mac
+        if (!isGatewayTarget && (targetMac.isBlank() || targetModel.isBlank())) {
+            status = "请填写子设备 MAC（自定义类型还需子设备 model）"; return
         }
         val ts = System.currentTimeMillis().toString()
         var controlType = "control.func"
-        val data = mutableMapOf<String, Any>(
+        val data = linkedMapOf<String, Any>(
             "deviceId" to targetMac,
             "model" to targetModel,
             "parentDeviceId" to parent,
         )
         when (cmd.key) {
-            "child_list" -> {
-                // 固定模板：deviceId/model/parentDeviceId 留空即查询全部子设备
-                data["deviceId"] = ""
-                data["model"] = ""
-                data["parentDeviceId"] = ""
-                data["code"] = "child_list"
-            }
             "rename" -> {
                 if (renameName.isBlank() && renameRoom.isBlank()) {
                     status = "设备名称与房间名称至少填一个"; return
@@ -145,15 +254,15 @@ fun CommandScreen() {
             "query.ota_version" -> {
                 controlType = "query.ota_version"
                 data["code"] = "ota_version"
-                data["value"] = devType
+                data["value"] = devTag
             }
             "ota" -> {
                 if (fwUrl.isBlank()) { status = "固件下载地址不能为空"; return }
                 controlType = "ota"
                 data["value"] = fwUrl.trim().replace("https://", "http://")
                 data["code"] = "firmwareUrl"
-                data["type"] = devType
-                if (g.prefix == "rexense") data["version"] = fwVersion
+                data["type"] = devTag
+                if (zigbeeProto) data["version"] = fwVersion
             }
             "scene.add" -> {
                 if (sceneId.isBlank() || sceneName.isBlank()) {
@@ -180,13 +289,21 @@ fun CommandScreen() {
                 data.clear(); data["code"] = "identify"; data["value"] = removeId
                 controlType = "double.remove.config"
             }
+            "child_list" -> {
+                // 固定模板：deviceId/model/parentDeviceId 留空即查询全部子设备
+                data["deviceId"] = ""
+                data["model"] = ""
+                data["parentDeviceId"] = ""
+                data["code"] = "child_list"
+            }
             "pairing" -> {
                 data.clear()
-                data["model"] = g.model
+                data["model"] = gt.model
                 data["parentDeviceId"] = ""
-                data["deviceId"] = g.mac
-                data["code"] = if (g.prefix == "zhiju") "start_plc_join" else "start_zigbee_join"
-                data["value"] = org.json.JSONObject().put("join_second", (joinSeconds.toIntOrNull() ?: 60).toString())
+                data["deviceId"] = mac
+                data["code"] = if (gt.protocol == "plc") "start_plc_join" else "start_zigbee_join"
+                data["value"] = org.json.JSONObject()
+                    .put("join_second", (joinSeconds.toIntOrNull() ?: 60).toString())
             }
         }
         val message = org.json.JSONObject().apply {
@@ -196,23 +313,28 @@ fun CommandScreen() {
             put("messageType", "")
             put("sequence", ts + "000")
             put("timestamp", ts)
-            put("vendor", g.vendor)
+            put("vendor", gt.vendor)
             put("version", "2.0")
         }
-        topic = "${g.prefix}/${g.model.replace(".", "_")}/${g.mac}/command/down"
+        topic = "${gt.vendor}/${gt.model.replace(".", "_")}/$mac/command/down"
         payload = message.toString()
-        status = "命令已生成（${cmd.name} → ${targetMac}），点「下发」发送"
+        status = "命令已生成（${cmd.name} → ${if (isGatewayTarget) "网关" else targetMac}）"
     }
 
     fun send() {
         if (topic.isBlank() || payload.isBlank()) { status = "请先生成命令"; return }
-        val g = gw ?: run { status = "缺少网关信息"; return }
+        val gt = gwType ?: run { status = "请选择网关类型"; return }
+        val mac = gwMac.trim().uppercase()
         if (channel == "local") {
-            // 直连网关 broker（ip:1883）发布。实测 zigbee KCPlugIn 只订阅云端 command/down、
-            // PLC plcp_run 不消费本地 mosquitto——此通道仅供实验/抓包，正式下发走云端
+            // 直连网关 broker（ip:1883）发布。实测 zigbee/PLC 网关均不消费本地 broker 的
+            // 命令（固件只订阅云端 command/down），此通道仅供实验/抓包，正式下发走云端
+            val ip = sessionsIpForMac(mac)
+            if (ip == null) {
+                status = "直连通道需要先在扫描页连接该网关（拿到 IP）"; return
+            }
             scope.launch {
-                status = "连接网关 broker ${g.ip}:1883 ..."
-                wrapper.connect(g.ip, 1883, null, null)
+                status = "连接网关 broker $ip:1883 ..."
+                wrapper.connect(ip, 1883, null, null)
                 val deadline = System.currentTimeMillis() + 8000
                 while (wrapper.state.value == MqttClientState.CONNECTING && System.currentTimeMillis() < deadline) {
                     kotlinx.coroutines.delay(200)
@@ -221,12 +343,11 @@ fun CommandScreen() {
                     status = "连接网关 broker 失败"; return@launch
                 }
                 wrapper.publishRaw(topic, payload, qos = 1)
-                status = "已发布到网关 broker $topic（注意：实测 zigbee/PLC 网关均不消费本地 broker 的命令，" +
-                    "仅云端通道可实际送达；此通道仅供抓包/实验）"
+                status = "已发布到网关 broker $topic（实测网关不消费本地 broker 命令，正式下发请用云端）"
             }
         } else {
             // 云端 HTTP API（网页版同款）：POST {clientId, topic, message}
-            val urlStr = if (channel == "formal")
+            val urlStr = if (envIdx == 0)
                 "https://platform.ikingcity.com/api/v2/mqtt/cmd/send"
             else
                 "https://platform-test.ikingcity.com/api/v2/mqtt/cmd/send"
@@ -235,7 +356,7 @@ fun CommandScreen() {
                 val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                     runCatching {
                         val body = org.json.JSONObject()
-                            .put("clientId", g.mac)
+                            .put("clientId", mac)
                             .put("topic", topic)
                             .put("message", payload)
                         val conn = java.net.URL(urlStr).openConnection() as java.net.HttpURLConnection
@@ -263,56 +384,69 @@ fun CommandScreen() {
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(
-            "命令下发：选网关 + 选命令，topic/payload 自动生成。命令经 MQTT 客户端直连网关 broker 下发，或走云端。",
+            "命令下发：命令 + 环境 + 网关类型 + 子设备类型，topic/payload 自动生成。",
             style = MaterialTheme.typography.titleMedium,
         )
 
-        // 命令构造
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("选择网关", style = MaterialTheme.typography.titleSmall)
-                if (gwOptions.isEmpty()) {
-                    Text(
-                        "（无可用网关：先在扫描页连接网关并加载网关信息）",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.error,
+                SelectField(
+                    label = "命令",
+                    selected = cmd.name,
+                    options = COMMANDS.map { it.name },
+                    onSelect = { cmdIdx = it },
+                )
+                SelectField(
+                    label = "环境",
+                    selected = if (envIdx == 0) "正式环境" else "测试环境",
+                    options = listOf("正式环境", "测试环境"),
+                    onSelect = { envIdx = it },
+                )
+                SelectField(
+                    label = "网关类型",
+                    selected = gwType?.label ?: "请选择网关",
+                    options = GATEWAY_TYPES.map { it.label },
+                    onSelect = {
+                        gwIdx = it
+                        devIdx = 0
+                    },
+                )
+                if (gwType != null) {
+                    SelectField(
+                        label = "子设备类型（${gwType.label}）",
+                        selected = devType.label,
+                        options = devices.map { it.label },
+                        onSelect = { devIdx = it },
                     )
-                }
-                gwOptions.forEachIndexed { i, opt ->
-                    FilterChip(
-                        selected = gwIdx == i,
-                        onClick = { gwIdx = i },
-                        label = { Text(opt.label) },
+                    OutlinedTextField(
+                        value = gwMac,
+                        onValueChange = { gwMac = it },
+                        label = { Text("网关 MAC 地址") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
                     )
-                }
-
-                Text("选择命令", style = MaterialTheme.typography.titleSmall)
-                COMMANDS.forEachIndexed { i, c ->
-                    FilterChip(
-                        selected = cmdIdx == i,
-                        onClick = { cmdIdx = i },
-                        label = { Text(c.name) },
-                    )
-                }
-
-                if (cmd.needsTarget) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FilterChip(selected = !targetSub, onClick = { targetSub = false }, label = { Text("目标：网关") })
-                        FilterChip(selected = targetSub, onClick = { targetSub = true }, label = { Text("目标：子设备") })
+                    if (!devType.isGateway) {
+                        OutlinedTextField(
+                            value = subMac,
+                            onValueChange = { subMac = it },
+                            label = { Text("子设备 MAC 地址") },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                        )
+                        if (devType.label == "自定义") {
+                            OutlinedTextField(
+                                value = subModelCustom,
+                                onValueChange = { subModelCustom = it },
+                                label = { Text("子设备 model") },
+                                modifier = Modifier.fillMaxWidth(),
+                                singleLine = true,
+                            )
+                        }
                     }
                 }
-                if (targetSub && cmd.needsTarget) {
-                    OutlinedTextField(
-                        value = subMac, onValueChange = { subMac = it },
-                        label = { Text("子设备 MAC") }, modifier = Modifier.fillMaxWidth(), singleLine = true,
-                    )
-                    OutlinedTextField(
-                        value = subModel, onValueChange = { subModel = it },
-                        label = { Text("子设备 model（如 zhiju.light.ztl24）") },
-                        modifier = Modifier.fillMaxWidth(), singleLine = true,
-                    )
-                }
-                if (cmd.key == "rename") {
+
+                // 命令参数
+                if (cmd.key == "rename" && gwType != null) {
                     OutlinedTextField(
                         value = renameName, onValueChange = { renameName = it },
                         label = { Text("设备名称（二选一）") }, modifier = Modifier.fillMaxWidth(), singleLine = true,
@@ -322,26 +456,28 @@ fun CommandScreen() {
                         label = { Text("房间名称（二选一）") }, modifier = Modifier.fillMaxWidth(), singleLine = true,
                     )
                 }
-                if (cmd.key == "query.ota_version" || cmd.key == "ota") {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("switch", "light", "curtain").forEach { t ->
-                            FilterChip(selected = devType == t, onClick = { devType = t }, label = { Text(t) })
-                        }
-                    }
+                if ((cmd.key == "query.ota_version" || cmd.key == "ota") && gwType != null &&
+                    !devType.isGateway && devType.label == "自定义"
+                ) {
+                    OutlinedTextField(
+                        value = customType, onValueChange = { customType = it },
+                        label = { Text("设备类型 type（如 switch/light/curtain）") },
+                        modifier = Modifier.fillMaxWidth(), singleLine = true,
+                    )
                 }
-                if (cmd.key == "ota") {
+                if (cmd.key == "ota" && gwType != null) {
                     OutlinedTextField(
                         value = fwUrl, onValueChange = { fwUrl = it },
                         label = { Text("固件下载地址 firmwareUrl") }, modifier = Modifier.fillMaxWidth(), singleLine = true,
                     )
-                    if (gw?.prefix == "rexense") {
+                    if (zigbeeProto) {
                         OutlinedTextField(
                             value = fwVersion, onValueChange = { fwVersion = it },
                             label = { Text("固件版本号（zigbee）") }, modifier = Modifier.width(200.dp), singleLine = true,
                         )
                     }
                 }
-                if (cmd.key == "scene.add") {
+                if (cmd.key == "scene.add" && gwType != null) {
                     OutlinedTextField(
                         value = sceneId, onValueChange = { sceneId = it },
                         label = { Text("场景 ID scene_id") }, modifier = Modifier.fillMaxWidth(), singleLine = true,
@@ -361,35 +497,38 @@ fun CommandScreen() {
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
-                if (cmd.key == "scene.remove" || cmd.key == "double.remove") {
+                if ((cmd.key == "scene.remove" || cmd.key == "double.remove") && gwType != null) {
                     OutlinedTextField(
                         value = removeId, onValueChange = { removeId = it },
                         label = { Text(if (cmd.key == "scene.remove") "场景 ID" else "双控 ID identify") },
                         modifier = Modifier.fillMaxWidth(), singleLine = true,
                     )
                 }
-                if (cmd.key == "pairing") {
+                if (cmd.key == "pairing" && gwType != null) {
                     OutlinedTextField(
                         value = joinSeconds, onValueChange = { joinSeconds = it.filter { ch -> ch.isDigit() } },
                         label = { Text("组网时长(秒)") }, modifier = Modifier.width(140.dp), singleLine = true,
                     )
                 }
+            }
+        }
 
-                // 下发通道：本地 MQTT 或云端 HTTP API（网页版同款接口）
+        // 下发通道 + 按钮
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("下发通道", style = MaterialTheme.typography.titleSmall)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("下发通道：", style = MaterialTheme.typography.titleSmall)
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("local" to "直连网关(实验)", "formal" to "云端-正式(推荐)", "test" to "云端-测试").forEach { (k, label) ->
-                        FilterChip(selected = channel == k, onClick = { channel = k }, label = { Text(label) })
-                    }
+                    listOf("local" to "直连网关(实验)", "formal" to "云端-正式(推荐)", "test" to "云端-测试")
+                        .forEach { (k, label) ->
+                            FilterChip(selected = channel == k, onClick = { channel = k }, label = { Text(label) })
+                        }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = { genCommand() }) { Text("生成命令") }
                     Button(
                         onClick = { send() },
                         enabled = topic.isNotBlank() && (channel != "local" || mqttState != MqttClientState.CONNECTING),
-                    ) { Text(if (channel == "local") "下发" else "云端下发") }
+                    ) { Text(if (channel == "local") "直连下发" else "云端下发") }
                 }
                 if (topic.isNotBlank()) {
                     Text(
@@ -409,7 +548,6 @@ fun CommandScreen() {
             }
         }
 
-        // 最近收到的上报（命令 ack 等）
         if (messages.isNotEmpty()) {
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -427,3 +565,9 @@ fun CommandScreen() {
     }
 }
 
+/** 已知 MAC → IP（直连通道用）。 */
+private fun sessionsIpForMac(mac: String): String? {
+    val registry = GatewaySessionRegistry
+    return registry.sessions.value
+        .firstOrNull { registry.clientIds.value[it.ip] == mac }?.ip
+}
