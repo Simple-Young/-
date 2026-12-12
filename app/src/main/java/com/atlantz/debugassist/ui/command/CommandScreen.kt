@@ -103,19 +103,12 @@ fun CommandScreen() {
     var sceneEntries by rememberSaveable { mutableStateOf("") } // action/launch JSON 数组
     var removeId by rememberSaveable { mutableStateOf("") }
     var joinSeconds by rememberSaveable { mutableStateOf("60") }
-    // 默认通道：网关已劫持到 App → 本地；否则走云端（网页版同源）
-    var channel by rememberSaveable {
-        mutableStateOf(
-            if (com.atlantz.debugassist.net.gateway.MqttHijackRegistry.hijacked.value.isEmpty()) "formal" else "local"
-        )
-    }
+    var channel by rememberSaveable { mutableStateOf("formal") }
 
     var topic by rememberSaveable { mutableStateOf("") }
     var payload by rememberSaveable { mutableStateOf("") }
     var status by rememberSaveable { mutableStateOf("") }
 
-    val broker = com.atlantz.debugassist.service.ServerRegistry.broker
-    val brokerState by broker.state.collectAsState()
 
     fun genCommand() {
         val g = gw ?: run { status = "缺少网关信息：请先在扫描页连接网关并加载网关信息"; return }
@@ -210,31 +203,23 @@ fun CommandScreen() {
 
     fun send() {
         if (topic.isBlank() || payload.isBlank()) { status = "请先生成命令"; return }
-        val g = gw
+        val g = gw ?: run { status = "缺少网关信息"; return }
         if (channel == "local") {
-            if (com.atlantz.debugassist.net.gateway.MqttHijackRegistry.hijacked.value
-                .none { it.ip == g?.ip }
-            ) {
-                status = "该网关未劫持到 App（当前连云端），本地通道无法送达；请改用「云端-正式/测试」通道"
-                return
-            }
+            // 直连网关 broker（ip:1883）发布。实测 zigbee KCPlugIn 只订阅云端 command/down、
+            // PLC plcp_run 不消费本地 mosquitto——此通道仅供实验/抓包，正式下发走云端
             scope.launch {
-                if (brokerState != com.atlantz.debugassist.net.broker.BrokerState.RUNNING) {
-                    if (!broker.start(1883)) { status = "本地 MQTT 服务端启动失败"; return@launch }
-                    com.atlantz.debugassist.service.DebugServerService.start(com.atlantz.debugassist.DebugAssistApp.get())
+                status = "连接网关 broker ${g.ip}:1883 ..."
+                wrapper.connect(g.ip, 1883, null, null)
+                val deadline = System.currentTimeMillis() + 8000
+                while (wrapper.state.value == MqttClientState.CONNECTING && System.currentTimeMillis() < deadline) {
+                    kotlinx.coroutines.delay(200)
                 }
                 if (wrapper.state.value != MqttClientState.CONNECTED) {
-                    wrapper.connect("127.0.0.1", 1883, null, null)
-                    val deadline = System.currentTimeMillis() + 8000
-                    while (wrapper.state.value == MqttClientState.CONNECTING && System.currentTimeMillis() < deadline) {
-                        kotlinx.coroutines.delay(200)
-                    }
-                }
-                if (wrapper.state.value != MqttClientState.CONNECTED) {
-                    status = "连接本地 MQTT 服务端失败"; return@launch
+                    status = "连接网关 broker 失败"; return@launch
                 }
                 wrapper.publishRaw(topic, payload, qos = 1)
-                status = "已本地下发到 $topic"
+                status = "已发布到网关 broker $topic（注意：实测 zigbee/PLC 网关均不消费本地 broker 的命令，" +
+                    "仅云端通道可实际送达；此通道仅供抓包/实验）"
             }
         } else {
             // 云端 HTTP API（网页版同款）：POST {clientId, topic, message}
@@ -247,7 +232,7 @@ fun CommandScreen() {
                 val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                     runCatching {
                         val body = org.json.JSONObject()
-                            .put("clientId", g?.mac ?: "")
+                            .put("clientId", g.mac)
                             .put("topic", topic)
                             .put("message", payload)
                         val conn = java.net.URL(urlStr).openConnection() as java.net.HttpURLConnection
@@ -275,53 +260,9 @@ fun CommandScreen() {
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(
-            "命令下发（本地 MQTT）：选网关 + 选命令，topic/payload 自动生成。",
+            "命令下发：选网关 + 选命令，topic/payload 自动生成。命令经 MQTT 客户端直连网关 broker 下发，或走云端。",
             style = MaterialTheme.typography.titleMedium,
         )
-
-        // 网关 MQTT 路径状态
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        "本地 MQTT 服务端：" + when (brokerState) {
-                            com.atlantz.debugassist.net.broker.BrokerState.RUNNING -> "运行中 :1883"
-                            com.atlantz.debugassist.net.broker.BrokerState.STARTING -> "启动中..."
-                            else -> "已停止"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    if (brokerState == com.atlantz.debugassist.net.broker.BrokerState.RUNNING) {
-                        OutlinedButton(onClick = { scope.launch { broker.stop() } }) { Text("停止") }
-                    } else {
-                        Button(onClick = {
-                            scope.launch {
-                                if (broker.start(1883)) {
-                                    com.atlantz.debugassist.service.DebugServerService.start(com.atlantz.debugassist.DebugAssistApp.get())
-                                }
-                            }
-                        }) { Text("启动") }
-                    }
-                }
-                if (hijacked.isEmpty()) {
-                    Text(
-                        "暂无被劫持网关。网关需已重定向到 App（网关详情页劫持或路由器劫持）才能收到本地命令。",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.outline,
-                    )
-                } else {
-                    Text(
-                        "已劫持网关：" + hijacked.joinToString("、") { "${it.ip}（→${it.target}）" },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                }
-            }
-        }
 
         // 命令构造
         Card(modifier = Modifier.fillMaxWidth()) {
@@ -436,7 +377,7 @@ fun CommandScreen() {
                     Text("下发通道：", style = MaterialTheme.typography.titleSmall)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("local" to "本地 MQTT", "formal" to "云端-正式", "test" to "云端-测试").forEach { (k, label) ->
+                    listOf("local" to "直连网关(实验)", "formal" to "云端-正式(推荐)", "test" to "云端-测试").forEach { (k, label) ->
                         FilterChip(selected = channel == k, onClick = { channel = k }, label = { Text(label) })
                     }
                 }

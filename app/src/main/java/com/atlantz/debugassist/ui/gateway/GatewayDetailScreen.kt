@@ -1075,12 +1075,9 @@ private fun PairingTab(vm: GatewayDetailViewModel) {
             }
         }
 
-        // MQTT 组网（本地 broker 下发 + 上报监听）
-        MqttPairingCard(vm)
-
         if (vm.type == com.atlantz.debugassist.net.scan.GwType.ZIGBEE) {
             Text(
-                "提示：网关 MQTT 劫持（DNS 劫持到 App broker）已移至「MQTT 服务端」页集中管理。",
+                "配网等 MQTT 命令已移至「命令下发」页（本地直连网关 broker 或云端下发）。",
                 style = MaterialTheme.typography.labelSmall,
             )
         }
