@@ -747,11 +747,12 @@ class GatewayDetailViewModel(
         viewModelScope.launch {
             _busy.value = true
             try {
-                val remotePath = "/tmp/${localFile.name}"
+                // 推送到 /root 目录再安装
+                val remotePath = "/root/${localFile.name}"
                 ipkLog("上传 ${localFile.name} (${localFile.length() / 1024}KB) 到 $remotePath ...")
                 // Gateways run dropbear without SFTP; stream via exec stdin instead.
                 ssh.execWithStdin("cat > '$remotePath'", localFile.readBytes())
-                ipkLog("上传完成，执行 opkg install ...")
+                ipkLog("上传完成，执行 opkg install $remotePath ...")
                 val out = ssh.execCmd("opkg install $remotePath").trim()
                 ipkLog(out.ifBlank { "opkg install 完成" })
             } catch (e: Exception) {
