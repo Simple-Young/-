@@ -103,7 +103,12 @@ fun CommandScreen() {
     var sceneEntries by rememberSaveable { mutableStateOf("") } // action/launch JSON 数组
     var removeId by rememberSaveable { mutableStateOf("") }
     var joinSeconds by rememberSaveable { mutableStateOf("60") }
-    var channel by rememberSaveable { mutableStateOf("local") }
+    // 默认通道：网关已劫持到 App → 本地；否则走云端（网页版同源）
+    var channel by rememberSaveable {
+        mutableStateOf(
+            if (com.atlantz.debugassist.net.gateway.MqttHijackRegistry.hijacked.value.isEmpty()) "formal" else "local"
+        )
+    }
 
     var topic by rememberSaveable { mutableStateOf("") }
     var payload by rememberSaveable { mutableStateOf("") }
@@ -207,6 +212,12 @@ fun CommandScreen() {
         if (topic.isBlank() || payload.isBlank()) { status = "请先生成命令"; return }
         val g = gw
         if (channel == "local") {
+            if (com.atlantz.debugassist.net.gateway.MqttHijackRegistry.hijacked.value
+                .none { it.ip == g?.ip }
+            ) {
+                status = "该网关未劫持到 App（当前连云端），本地通道无法送达；请改用「云端-正式/测试」通道"
+                return
+            }
             scope.launch {
                 if (brokerState != com.atlantz.debugassist.net.broker.BrokerState.RUNNING) {
                     if (!broker.start(1883)) { status = "本地 MQTT 服务端启动失败"; return@launch }
