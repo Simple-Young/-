@@ -129,6 +129,8 @@ fun CommandScreen() {
             "child_list" -> {
                 data.clear()
                 data["code"] = "child_list"
+                // 网关固件要求 data[0] 必须带 value（厂商测试包实测为空对象 {}）
+                data["value"] = org.json.JSONObject()
             }
             "rename" -> {
                 if (renameName.isBlank() && renameRoom.isBlank()) {
