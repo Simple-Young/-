@@ -16,20 +16,24 @@ data class ScannedDevice(
     val ip: String,
     val openPorts: List<PortInfo>,
     val mac: String? = null,
+    val isRouter: Boolean = false,
 ) {
     val label: String
         get() = openPorts.firstOrNull()?.label ?: ip
 
     /** Device-type guess from the open-port fingerprint. */
     val deviceType: String
-        get() = when (gwType) {
-            GwType.ZIGBEE -> "zigbee中枢网关"
-            GwType.PLC -> "plc中枢网关"
-            GwType.GENERIC -> when {
-                22 in openPorts.map { it.port } -> "SSH 设备"
-                23 in openPorts.map { it.port } -> "Telnet 设备"
-                1883 in openPorts.map { it.port } -> "MQTT 服务"
-                else -> "网络设备"
+        get() = when {
+            isRouter -> "路由器"
+            else -> when (gwType) {
+                GwType.ZIGBEE -> "zigbee中枢网关"
+                GwType.PLC -> "plc中枢网关"
+                GwType.GENERIC -> when {
+                    22 in openPorts.map { it.port } -> "SSH 设备"
+                    23 in openPorts.map { it.port } -> "Telnet 设备"
+                    1883 in openPorts.map { it.port } -> "MQTT 服务"
+                    else -> "网络设备"
+                }
             }
         }
 
@@ -100,8 +104,14 @@ class LanScanner {
                         semaphore.withPermit {
                             val open = ports.filter { p -> portOpen(host, p.port) }
                             if (open.isNotEmpty()) {
+                                // 路由器识别：网关类型之外、开放 HTTP 端口的设备若响应 DNS 查询
+                                // （路由器都跑 dnsmasq 等 DNS 服务），判为路由器
+                                val ports_ = open.map { it.port }
+                                val maybeRouter = gwTypeOfPorts(ports_.toSet()) == GwType.GENERIC &&
+                                    ports_.any { it == 80 || it == 8080 }
+                                val isRouter = maybeRouter && dnsProbe(host)
                                 val current = _devices.value
-                                _devices.value = (current + ScannedDevice(host, open))
+                                _devices.value = (current + ScannedDevice(host, open, isRouter = isRouter))
                                     .sortedBy { it.ip.split(".").let { p -> (p[0].toInt() shl 24) or (p[1].toInt() shl 16) or (p[2].toInt() shl 8) or p[3].toInt() } }
                             }
                         }
@@ -177,6 +187,31 @@ class LanScanner {
         return try {
             Socket().use { s ->
                 s.connect(InetSocketAddress(host, port), TIMEOUT_MS)
+                true
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /** DNS 探测：向 UDP 53 发一条 A 查询，收到任何响应即认为该设备提供 DNS 服务（路由器特征）。 */
+    private fun dnsProbe(host: String): Boolean {
+        if (cancelled) return false
+        return try {
+            java.net.DatagramSocket().use { s ->
+                s.soTimeout = 500
+                // 标准查询头 + qname=www.baidu.com A IN
+                val q = byteArrayOf(
+                    0x1a, 0x2b, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                    3, 'w'.code.toByte(), 'w'.code.toByte(), 'w'.code.toByte(),
+                    5, 'b'.code.toByte(), 'a'.code.toByte(), 'i'.code.toByte(), 'd'.code.toByte(), 'u'.code.toByte(),
+                    3, 'c'.code.toByte(), 'o'.code.toByte(), 'm'.code.toByte(),
+                    0, 0, 1, 0, 1,
+                )
+                s.send(java.net.DatagramPacket(q, q.size, java.net.InetAddress.getByName(host), 53))
+                val buf = ByteArray(512)
+                val pkt = java.net.DatagramPacket(buf, buf.size)
+                s.receive(pkt)
                 true
             }
         } catch (_: Exception) {
