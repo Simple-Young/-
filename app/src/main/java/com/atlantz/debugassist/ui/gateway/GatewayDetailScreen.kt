@@ -60,14 +60,20 @@ fun GatewayDetailScreen(
 
     // 终端不自动连接，由用户在终端页点击「连接」触发。
 
-    val tabs = remember(type) {
+    // GENERIC 设备一旦成功拉到网关 overview（8080 API 正常 = zigbee 网关识别不准的场景），
+    // 自动升级为完整 zigbee Tab 集
+    val overviewState by vm.overview.collectAsState()
+    val tabs = remember(type, overviewState) {
         when (type) {
             GwType.ZIGBEE -> listOf("终端", "IPK 管理", "日志", "网关信息", "数据库", "配网", "MQTT")
             GwType.PLC -> listOf("网关信息", "终端", "日志", "数据库", "配网", "MQTT")
-            GwType.GENERIC -> listOf("终端", "网关信息", "数据库", "配网", "MQTT")
+            GwType.GENERIC -> if (overviewState != null)
+                listOf("终端", "IPK 管理", "日志", "网关信息", "数据库", "配网", "MQTT")
+            else listOf("终端", "网关信息", "数据库", "配网", "MQTT")
         }
     }
     var tab by rememberSaveable { mutableStateOf(0) }
+    if (tab >= tabs.size) tab = 0
 
     val state by vm.terminalState.collectAsState()
     val info by vm.gwInfo.collectAsState()
