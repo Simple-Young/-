@@ -260,8 +260,13 @@ class GatewayDetailViewModel(
                 val version = plcExecViaTerminal("grep -aom1 'LME_V[0-9.]*' /customer/jinyun/plcp_run")
                     ?.firstOrNull { it.contains("LME_V") && !it.contains("grep") }
                     ?.let { Regex("LME_V[0-9.]+").find(it)?.value } ?: "未知"
-                val mqttInfoJson = extractJson(plcExecViaTerminal("cat /customer/jinyun/mqtt.info")) ?: "{}"
-                val productJson = extractJson(plcExecViaTerminal("cat /customer/jinyun/product.info")) ?: "{}"
+                val mqttRaw = plcExecViaTerminal("cat /customer/jinyun/mqtt.info")
+                val productRaw = plcExecViaTerminal("cat /customer/jinyun/product.info")
+                val mqttInfoJson = extractJson(mqttRaw) ?: run {
+                    _plcInfoError.value = "mqtt.info 原始输出: ${mqttRaw ?: "null"}"
+                    "{}"
+                }
+                val productJson = extractJson(productRaw) ?: "{}"
 
                 var mqttHost = ""; var mqttPort = ""; var mqttUser = ""
                 var mqttPass = ""; var mqttClientId = ""
@@ -286,26 +291,33 @@ class GatewayDetailViewModel(
                 android.database.sqlite.SQLiteDatabase.openDatabase(
                     local.path, null, android.database.sqlite.SQLiteDatabase.OPEN_READONLY
                 ).use { db ->
-                    db.rawQuery("SELECT mac, data FROM state_info", null).use { cur ->
-                        while (cur.moveToNext()) {
-                            cur.getString(0)?.let { states[it] = cur.getString(1) ?: "" }
+                    // 运行中库的快照可能局部损坏，逐表容错（尽量展示可用数据）
+                    runCatching {
+                        db.rawQuery("SELECT mac, data FROM state_info", null).use { cur ->
+                            while (cur.moveToNext()) {
+                                cur.getString(0)?.let { states[it] = cur.getString(1) ?: "" }
+                            }
                         }
                     }
-                    db.rawQuery(
-                        "SELECT mac, pid, cloud_type, name, room FROM devices_info ORDER BY mac", null
-                    ).use { cur ->
-                        while (cur.moveToNext()) {
-                            val mac = cur.getString(0) ?: continue
-                            devices.add(
-                                PlcDeviceCard(
-                                    name = cur.getString(3) ?: mac,
-                                    mac = mac,
-                                    model = cur.getString(2) ?: "",
-                                    room = cur.getString(4) ?: "",
-                                    state = states[mac] ?: "",
+                    runCatching {
+                        db.rawQuery(
+                            "SELECT mac, pid, cloud_type, name, room FROM devices_info ORDER BY mac", null
+                        ).use { cur ->
+                            while (cur.moveToNext()) {
+                                val mac = cur.getString(0) ?: continue
+                                devices.add(
+                                    PlcDeviceCard(
+                                        name = cur.getString(3) ?: mac,
+                                        mac = mac,
+                                        model = cur.getString(2) ?: "",
+                                        room = cur.getString(4) ?: "",
+                                        state = states[mac] ?: "",
+                                    )
                                 )
-                            )
+                            }
                         }
+                    }.onFailure {
+                        if (devices.isEmpty()) throw it
                     }
                 }
 
@@ -378,15 +390,17 @@ class GatewayDetailViewModel(
             val fileName = remotePath.substringAfterLast('/')
             val cred = settings.deviceCred(ip).first()
                 ?: SettingsRepository.DeviceCred(ip, defaultUser(), defaultPassword())
-            val cmd = "tftp -p -l $remotePath $phoneIp $tftpPort"
+            // 运行中的库文件可能正被写入，先 cp 出一致性快照再推（快照静态不会被改）
+            val cmd = "cp '$remotePath' /tmp/gw_snap.db 2>/dev/null; " +
+                "tftp -p -l /tmp/gw_snap.db $phoneIp $tftpPort"
             val cred2 = cred // telnet 命令（fire-and-forget，tftp 自己完成传输）
             com.atlantz.debugassist.net.telnet.TelnetSessionManager.oneShotExec(
                 ip, telnetPort(), cred.user, cred.password, cmd,
-                outputWaitMs = 2000,
+                outputWaitMs = 8000, // 留足 tftp 传输时间，会话提前断开会杀掉 tftp 进程
             )
 
-            // 等待文件到达（最多 20 秒）
-            val expected = File(recvDir, fileName)
+            // 等待文件到达（最多 20 秒）；接收名为 gw_snap.db
+            val expected = File(recvDir, "gw_snap.db")
             val deadline = System.currentTimeMillis() + 20_000
             while (System.currentTimeMillis() < deadline) {
                 if (expected.exists() && expected.length() > 0) break
@@ -410,7 +424,7 @@ class GatewayDetailViewModel(
         if (!ensureTerminal()) return null
         val before = telnet.lines.value.size
         telnet.send(command)
-        delay(4000)
+        delay(6000)
         return telnet.lines.value.drop(before)
             .map { it.text.trim() }
             .filter { it.isNotBlank() && it != command && !it.startsWith("~ #") }
