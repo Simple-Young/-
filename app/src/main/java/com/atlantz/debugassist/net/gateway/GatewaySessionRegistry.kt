@@ -144,7 +144,13 @@ object DeviceConnector {
                         }.getOrDefault("")
                         Regex("HWaddr\\s+([0-9A-Fa-f:]{17})|ether\\s+([0-9A-Fa-f:]{17})").find(out)
                             ?.let { m ->
-                                GatewaySessionRegistry.setMac(ip, m.groupValues[1].ifBlank { m.groupValues[2] })
+                                val mac = (m.groupValues[1].ifBlank { m.groupValues[2] }).uppercase()
+                                GatewaySessionRegistry.setMac(ip, mac)
+                                // zigbee 网关的 clientId 即 wifi MAC（去冒号，如 C49894C2FFBD），
+                                // 与 UDP 心跳里的 deviceId 一致；心跳收不到时用查询结果补
+                                if (GatewaySessionRegistry.clientIds.value[ip] == null) {
+                                    GatewaySessionRegistry.setClientId(ip, mac.replace(":", ""))
+                                }
                             }
                     }
                 }

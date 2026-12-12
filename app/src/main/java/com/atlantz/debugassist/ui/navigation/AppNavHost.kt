@@ -207,6 +207,7 @@ private fun GatewayDrawer(
 ) {
     val sessions by GatewaySessionRegistry.sessions.collectAsState()
     val clientIds by GatewaySessionRegistry.clientIds.collectAsState()
+    val macs by GatewaySessionRegistry.macs.collectAsState()
     val scope = rememberCoroutineScope()
 
     LazyColumn(modifier = Modifier.padding(8.dp)) {
@@ -264,8 +265,9 @@ private fun GatewayDrawer(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
+                        // 主行显示 clientId（zigbee/PLC 均 = wifi MAC 去冒号），未知时回退 MAC、IP
                         Text(
-                            clientIds[s.ip] ?: s.ip,
+                            clientIds[s.ip] ?: macs[s.ip] ?: s.ip,
                             style = MaterialTheme.typography.bodyMedium,
                             fontFamily = FontFamily.Monospace,
                         )
