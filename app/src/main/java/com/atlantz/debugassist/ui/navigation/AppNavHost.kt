@@ -38,6 +38,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -196,6 +197,7 @@ private fun GatewayDrawer(
     onOpenGateway: (String, GwType) -> Unit,
 ) {
     val sessions by GatewaySessionRegistry.sessions.collectAsState()
+    val clientIds by GatewaySessionRegistry.clientIds.collectAsState()
     val scope = rememberCoroutineScope()
 
     LazyColumn(modifier = Modifier.padding(8.dp)) {
@@ -253,12 +255,16 @@ private fun GatewayDrawer(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(s.ip, style = MaterialTheme.typography.bodyMedium)
                         Text(
-                            typeLabel + when {
-                                connected -> "  · 已连接"
-                                connecting -> "  · 连接中"
-                                else -> "  · 已断开"
+                            clientIds[s.ip] ?: s.ip,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontFamily = FontFamily.Monospace,
+                        )
+                        Text(
+                            "$typeLabel · ${s.ip}" + when {
+                                connected -> " · 已连接"
+                                connecting -> " · 连接中"
+                                else -> " · 已断开"
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = when {

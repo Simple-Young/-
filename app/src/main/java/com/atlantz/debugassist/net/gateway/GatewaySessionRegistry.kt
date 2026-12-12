@@ -31,6 +31,14 @@ object GatewaySessionRegistry {
     private val _sessions = MutableStateFlow<List<Entry>>(emptyList())
     val sessions: StateFlow<List<Entry>> = _sessions
 
+    /** 各网关已知 clientId（deviceId），侧边栏展示用。 */
+    private val _clientIds = MutableStateFlow<Map<String, String>>(emptyMap())
+    val clientIds: StateFlow<Map<String, String>> = _clientIds
+
+    fun setClientId(ip: String, id: String?) {
+        if (!id.isNullOrBlank()) _clientIds.value = _clientIds.value + (ip to id)
+    }
+
     fun getOrCreate(ip: String, type: GwType): Entry {
         _sessions.value.firstOrNull { it.ip == ip }?.let { return it }
         val e = Entry(ip, type, SshSessionManager(), TelnetSessionManager(), System.currentTimeMillis())
