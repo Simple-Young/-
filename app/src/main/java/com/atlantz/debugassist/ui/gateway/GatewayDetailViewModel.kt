@@ -762,6 +762,86 @@ class GatewayDetailViewModel(
         }
     }
 
+    // ---------------- PLC 本地升级（ota/gateway.img 机制） ----------------
+
+    private val _plcOtaStatus = MutableStateFlow<String?>(null)
+    val plcOtaStatus: StateFlow<String?> = _plcOtaStatus
+
+    private val _plcOtaUploaded = MutableStateFlow(false)
+    val plcOtaUploaded: StateFlow<Boolean> = _plcOtaUploaded
+
+    /**
+     * 上传固件到网关 /customer/jinyun/ota/（gateway.img + update.md5）。
+     * PLC 的升级由 Start.sh 在启动时执行：校验 update.md5 → 解压安装 → 清除 ota 目录与 mqtt.info。
+     * 上传后需重启网关触发升级。
+     */
+    fun plcOtaUpload(imgFile: File, md5File: File?, onDone: (Boolean) -> Unit) {
+        viewModelScope.launch {
+            var tftpServer: com.atlantz.debugassist.net.tftp.SimpleTftpServer? = null
+            try {
+                val ctx = DebugAssistApp.get()
+                val tftpDir = java.io.File(ctx.cacheDir, "plc_ota").apply {
+                    mkdirs(); listFiles()?.forEach { it.delete() }
+                }
+                // Start.sh 固定读取文件名 gateway.img / update.md5
+                imgFile.copyTo(java.io.File(tftpDir, "gateway.img"), overwrite = true)
+                md5File?.copyTo(java.io.File(tftpDir, "update.md5"), overwrite = true)
+                val phoneIp = com.atlantz.debugassist.util.NetUtil.localIpv4Addresses().firstOrNull()
+                    ?: throw IllegalStateException("手机无局域网 IP")
+                val server = com.atlantz.debugassist.net.tftp.SimpleTftpServer(tftpDir, 0)
+                if (!server.start()) throw IllegalStateException("TFTP 服务器启动失败")
+                tftpServer = server
+                val cred = settings.deviceCred(ip).first()
+                    ?: SettingsRepository.DeviceCred(ip, defaultUser(), defaultPassword())
+
+                _plcOtaStatus.value = "TFTP 传输 gateway.img (${imgFile.length() / 1024}KB) ..."
+                val md5Part = if (md5File != null) "; tftp -g -r update.md5 $phoneIp ${server.localPort}" else ""
+                com.atlantz.debugassist.net.telnet.TelnetSessionManager.oneShotExec(
+                    ip, telnetPort(), cred.user, cred.password,
+                    "mkdir -p /customer/jinyun/ota; cd /customer/jinyun/ota && " +
+                        "tftp -g -r gateway.img $phoneIp ${server.localPort}$md5Part",
+                    outputWaitMs = 45000, // 大固件传输时间
+                )
+                // 校验大小
+                var remoteSize = -1L
+                for (i in 1..10) {
+                    kotlinx.coroutines.delay(2000)
+                    val out = com.atlantz.debugassist.net.telnet.TelnetSessionManager.oneShotExec(
+                        ip, telnetPort(), cred.user, cred.password,
+                        "wc -c < /customer/jinyun/ota/gateway.img 2>/dev/null", outputWaitMs = 5000,
+                    )?.trim() ?: ""
+                    remoteSize = out.toLongOrNull() ?: -1L
+                    if (remoteSize == imgFile.length()) break
+                }
+                if (remoteSize != imgFile.length()) {
+                    throw IllegalStateException("传输不完整（远端 $remoteSize / 本地 ${imgFile.length()} 字节）")
+                }
+                _plcOtaStatus.value = "固件已上传到网关 /customer/jinyun/ota/（${imgFile.length() / 1024}KB）" +
+                    if (md5File != null) "，含 update.md5" else "（⚠ 未传 update.md5，网关校验会失败）"
+                _plcOtaUploaded.value = true
+                onDone(true)
+            } catch (e: Exception) {
+                _plcOtaStatus.value = "上传失败: ${e.message}"
+                _plcOtaUploaded.value = false
+                onDone(false)
+            } finally {
+                tftpServer?.stop()
+            }
+        }
+    }
+
+    /** 重启网关触发 OTA 升级（Start.sh 检测 ota 目录的 gateway.img 后自动安装；会删除 mqtt.info）。 */
+    fun plcRebootForOta() {
+        viewModelScope.launch {
+            val cred = settings.deviceCred(ip).first()
+                ?: SettingsRepository.DeviceCred(ip, defaultUser(), defaultPassword())
+            _plcOtaStatus.value = "重启网关，升级约 1-2 分钟，请等待网关重新上线..."
+            com.atlantz.debugassist.net.telnet.TelnetSessionManager.oneShotExec(
+                ip, telnetPort(), cred.user, cred.password, "reboot", outputWaitMs = 3000,
+            )
+        }
+    }
+
     fun installPackage(localFile: File) {
         viewModelScope.launch {
             _busy.value = true
