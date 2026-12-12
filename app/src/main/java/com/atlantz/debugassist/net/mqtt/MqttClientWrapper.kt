@@ -186,9 +186,13 @@ class MqttClientWrapper {
     }
 
     /** Connect if not already; suspend until connected (or timeout). */
-    suspend fun ensureConnected(host: String, port: Int): Boolean {
+    suspend fun ensureConnected(host: String, port: Int): Boolean =
+        ensureConnected(host, port, null, null)
+
+    /** Connect with credentials if not already; suspend until connected (or timeout). */
+    suspend fun ensureConnected(host: String, port: Int, user: String?, password: String?): Boolean {
         if (_state.value == MqttClientState.CONNECTED) return true
-        connect(host, port, null, null)
+        connect(host, port, user, password)
         val deadline = System.currentTimeMillis() + 12_000
         while (System.currentTimeMillis() < deadline) {
             when (_state.value) {

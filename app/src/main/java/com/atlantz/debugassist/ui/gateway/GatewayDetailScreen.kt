@@ -1021,6 +1021,11 @@ private fun MqttRedirectCard(vm: GatewayDetailViewModel) {
 
 @Composable
 private fun PairingTab(vm: GatewayDetailViewModel) {
+    // PLC 网关：仅支持 MQTT 下发组网命令，走独立页面
+    if (vm.type == com.atlantz.debugassist.net.scan.GwType.PLC) {
+        PlcPairingTab(vm)
+        return
+    }
     val method by vm.pairingMethod.collectAsState()
     val seconds by vm.pairingSeconds.collectAsState()
     val logs by vm.pairingLogs.collectAsState()
@@ -1076,6 +1081,137 @@ private fun PairingTab(vm: GatewayDetailViewModel) {
         // 网关 MQTT 重定向（仅 zigbee 中枢网关）
         if (vm.type == com.atlantz.debugassist.net.scan.GwType.ZIGBEE) {
             MqttRedirectCard(vm)
+        }
+
+        if (logs.isNotEmpty()) {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    logs.takeLast(12).forEach { l ->
+                        Text(
+                            "[${l.time}] ${l.message}",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---------------- 配网（PLC：直连 MQTT 服务器下发组网命令） ----------------
+
+@Composable
+private fun PlcPairingTab(vm: GatewayDetailViewModel) {
+    val seconds by vm.pairingSeconds.collectAsState()
+    val logs by vm.pairingLogs.collectAsState()
+    val windowUntil by vm.pairingWindowUntil.collectAsState()
+    val joinDevices by vm.joinDevices.collectAsState()
+    val upLog by vm.pairingUpLog.collectAsState()
+    val redirectState by vm.plcRedirectState.collectAsState()
+    val redirectBusy by vm.plcRedirectBusy.collectAsState()
+    var secondsInput by rememberSaveable { mutableStateOf("60") }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text("PLC 配网（MQTT 下发）", style = MaterialTheme.typography.titleMedium)
+        Text(
+            "PLC 网关仅支持通过 MQTT 下发组网命令。云端 broker 只接受网关自身的 clientId，" +
+                "App 无法直连，需先把网关 MQTT 重定向到 App 内嵌 broker，再从本地下发 start_plc_join。" +
+                "调试完请恢复云端配置。",
+            style = MaterialTheme.typography.bodySmall,
+        )
+
+        // 第一步：重定向网关 MQTT 到 App broker
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("第 1 步：重定向网关 MQTT 到 App", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "修改网关 /customer/jinyun/mqtt.info 的 host 为手机 IP（自动备份）并重启 plcp_run，" +
+                        "网关将连入 App 的 MQTT 服务端（1883）。",
+                    style = MaterialTheme.typography.labelSmall,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = { vm.redirectPlcMqttToApp() },
+                        enabled = !redirectBusy,
+                    ) { Text("一键重定向") }
+                    OutlinedButton(
+                        onClick = { vm.restorePlcMqtt() },
+                        enabled = !redirectBusy,
+                    ) { Text("恢复云端") }
+                }
+                redirectState?.let {
+                    Text(
+                        it,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+        }
+
+        // 第二步：经本地 broker 下发组网命令
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("第 2 步：开启组网窗口", style = MaterialTheme.typography.titleSmall)
+                OutlinedTextField(
+                    value = secondsInput,
+                    onValueChange = { v ->
+                        secondsInput = v.filter { it.isDigit() }
+                        v.toIntOrNull()?.let { vm.setPairingSeconds(it) }
+                    },
+                    label = { Text("组网时长(秒)") },
+                    modifier = Modifier.width(140.dp),
+                    singleLine = true,
+                )
+                val now = remember { System.currentTimeMillis() }
+                Button(onClick = { vm.startPairingViaLocalMqtt() }) {
+                    Text(if (windowUntil > now) "组网窗口开启中…" else "发送 MQTT 组网命令")
+                }
+            }
+        }
+
+        if (joinDevices.isNotEmpty()) {
+            Text("组网成功设备 (${joinDevices.size})", style = MaterialTheme.typography.titleSmall)
+            joinDevices.forEach { d ->
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.padding(8.dp).fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column {
+                            Text(
+                                d.deviceId,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontFamily = FontFamily.Monospace,
+                            )
+                            Text("${d.model}  ${d.code}", style = MaterialTheme.typography.labelSmall)
+                        }
+                        Text(d.time, style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+        }
+
+        if (upLog.isNotEmpty()) {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("网关上报（最近 ${upLog.size} 条）", style = MaterialTheme.typography.labelMedium)
+                    upLog.takeLast(8).forEach { (topic, payload) ->
+                        Text(
+                            "↓ ${topic.substringAfterLast('/')}  ${payload.take(140)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace,
+                        )
+                    }
+                }
+            }
         }
 
         if (logs.isNotEmpty()) {
