@@ -82,10 +82,14 @@ fun AppScaffold() {
                 GatewayDrawer(
                     onNavigateDest = { dest ->
                         scope.launch { drawerState.close() }
-                        navController.navigate(dest.route) {
-                            popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-                            launchSingleTop = true
-                            restoreState = true
+                        if (dest == Dest.GATEWAY) {
+                            navController.popBackStack(Dest.GATEWAY.route, inclusive = false)
+                        } else {
+                            navController.navigate(dest.route) {
+                                popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                                launchSingleTop = true
+                                restoreState = true
+                            }
                         }
                     },
                     onOpenGateway = { ip, type ->
@@ -116,12 +120,17 @@ fun AppScaffold() {
                         NavigationBarItem(
                             selected = selected,
                             onClick = {
-                                navController.navigate(dest.route) {
-                                    popUpTo(navController.graph.findStartDestination().id) {
-                                        saveState = true
+                                if (dest == Dest.GATEWAY) {
+                                    // 从详情页点「设备扫描」：直接弹回扫描页
+                                    navController.popBackStack(Dest.GATEWAY.route, inclusive = false)
+                                } else {
+                                    navController.navigate(dest.route) {
+                                        popUpTo(navController.graph.findStartDestination().id) {
+                                            saveState = true
+                                        }
+                                        launchSingleTop = true
+                                        restoreState = true
                                     }
-                                    launchSingleTop = true
-                                    restoreState = true
                                 }
                             },
                             icon = { Icon(dest.icon, contentDescription = dest.label) },
