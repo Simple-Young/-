@@ -308,10 +308,7 @@ fun CommandScreen() {
                 controlType = "double.remove.config"
             }
             "child_list" -> {
-                // 固定模板：deviceId/model/parentDeviceId 留空即查询全部子设备
-                data["deviceId"] = ""
-                data["model"] = ""
-                data["parentDeviceId"] = ""
+                // data[0] 保留网关自身 deviceId/model/parentDeviceId，补 code 即查询子设备
                 data["code"] = "child_list"
             }
             "pairing" -> {
