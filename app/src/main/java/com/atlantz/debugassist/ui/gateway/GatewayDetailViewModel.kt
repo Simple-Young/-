@@ -256,7 +256,7 @@ class GatewayDetailViewModel(
     private val _plcInfoError = MutableStateFlow<String?>(null)
     val plcInfoError: StateFlow<String?> = _plcInfoError
 
-    /** 加载 PLC 网关信息：单次 telnet 会话批量拉取全部文件，本地再分析。 */
+    /** 加载 PLC 网关信息：登录一次，网关侧 TFTP 推送全部文件到手机，本地解包分析。 */
     fun loadPlcGatewayInfo() {
         viewModelScope.launch {
             _plcInfoLoading.value = true
@@ -269,7 +269,7 @@ class GatewayDetailViewModel(
                 val recvDir = File(ctx.cacheDir, "tftp_recv").apply { mkdirs() }
                 recvDir.listFiles()?.forEach { it.delete() }
 
-                // App 侧 TFTP 服务器先就绪（临时端口）
+                // App 侧 TFTP 服务器先就绪（系统分配临时端口）
                 val server = com.atlantz.debugassist.net.tftp.SimpleTftpServer(recvDir, 0)
                 if (!server.start()) throw IllegalStateException("临时 TFTP 服务器启动失败")
                 var dbOk = false
@@ -278,59 +278,72 @@ class GatewayDetailViewModel(
                     val cred = settings.deviceCred(ip).first()
                         ?: SettingsRepository.DeviceCred(ip, defaultUser(), defaultPassword())
 
-                    // 逐条经交互终端读取（oneShot 新会话对该设备文本回传不可靠）
-                    suspend fun termOut(command: String, waitMs: Long = 2500): String {
-                        val before = telnet.lines.value.size
-                        telnet.send(command)
-                        delay(waitMs)
-                        return telnet.lines.value.drop(before).joinToString("\n") { it.text }
+                    // 登录一次 → 单条组合命令：网关侧准备全部文件并逐个 TFTP 推送到手机
+                    val combined = "grep -aom1 'LME_V[0-9.]*' /customer/jinyun/plcp_run > /tmp/gw_ver.txt 2>/dev/null; " +
+                        "cp /customer/jinyun/mqtt.info /tmp/gw_mqtt.info 2>/dev/null; " +
+                        "cp /customer/jinyun/product.info /tmp/gw_product.info 2>/dev/null; " +
+                        "grep -E 'ssid=' /customer/jinyun/wifi/wpa_supplicant.conf > /tmp/gw_wifi.txt 2>/dev/null; " +
+                        "ifconfig wlan0 > /tmp/gw_if.txt 2>/dev/null; ifconfig eth0 >> /tmp/gw_if.txt 2>/dev/null; " +
+                        "cp /customer/jinyun/data/lme_devices.db /tmp/gw_snap.db 2>/dev/null; " +
+                        "tftp -p -l /tmp/gw_ver.txt $phoneIp $tftpPort; " +
+                        "tftp -p -l /tmp/gw_mqtt.info $phoneIp $tftpPort; " +
+                        "tftp -p -l /tmp/gw_product.info $phoneIp $tftpPort; " +
+                        "tftp -p -l /tmp/gw_wifi.txt $phoneIp $tftpPort; " +
+                        "tftp -p -l /tmp/gw_if.txt $phoneIp $tftpPort; " +
+                        "tftp -p -l /tmp/gw_snap.db $phoneIp $tftpPort"
+                    val all = com.atlantz.debugassist.net.telnet.TelnetSessionManager.oneShotBatch(
+                        ip, telnetPort(), cred.user, cred.password, listOf(combined),
+                        collectMs = 20000,
+                    ) ?: throw IllegalStateException("Telnet 会话失败")
+
+                    // 等待文件到齐（gw_wifi.txt 允许为空/缺失，其余 5 个必须到齐）
+                    val expectNames = listOf(
+                        "gw_ver.txt", "gw_mqtt.info", "gw_product.info", "gw_if.txt", "gw_snap.db"
+                    )
+                    val deadline = System.currentTimeMillis() + 25_000
+                    while (System.currentTimeMillis() < deadline) {
+                        val got = expectNames.count {
+                            val f = File(recvDir, it)
+                            f.exists() && f.length() > 0
+                        }
+                        if (got >= expectNames.size) break
+                        delay(500)
                     }
-                    fun jf(raw: String, field: String): String =
-                        Regex("\"$field\":\"([^\"]+)\"").find(raw)?.groupValues?.get(1) ?: ""
 
-                    val verOut = termOut("grep -aom1 'LME_V[0-9.]*' /customer/jinyun/plcp_run")
-                    val version = verOut.lines()
-                        .filter { it.contains("LME_V") && !it.contains("grep") }
-                        .firstNotNullOfOrNull { Regex("LME_V[0-9.]+").find(it)?.value } ?: "未知"
+                    // 本地解包分析
+                    fun read(name: String): String =
+                        runCatching { File(recvDir, name).readText() }.getOrDefault("")
 
-                    val mqttRaw = termOut("cat /customer/jinyun/mqtt.info")
-                    val productRaw = termOut("cat /customer/jinyun/product.info")
+                    val version = Regex("LME_V[0-9.]+").find(read("gw_ver.txt"))?.value ?: "未知"
+                    val mqttJson = extractJsonText(read("gw_mqtt.info")) ?: "{}"
+                    val productJson = extractJsonText(read("gw_product.info")) ?: "{}"
+                    fun jf(json: String, field: String): String =
+                        Regex("\"$field\":\"([^\"]+)\"").find(json)?.groupValues?.get(1) ?: ""
+
+                    val wifiRaw = read("gw_wifi.txt")
+                    val ssid = Regex("ssid=\"([^\"]+)\"").find(wifiRaw)?.groupValues?.get(1) ?: ""
+                    val ifRaw = read("gw_if.txt")
+                    val wifiIp = Regex("wlan0[\\s\\S]*?inet addr:([0-9.]+)").find(ifRaw)?.groupValues?.get(1) ?: ""
+                    val wifiMac = Regex("wlan0[\\s\\S]*?HWaddr ([0-9A-F:]+)").find(ifRaw)?.groupValues?.get(1) ?: ""
+                    val ethIp = Regex("eth0[\\s\\S]*?inet addr:([0-9.]+)").find(ifRaw)?.groupValues?.get(1) ?: ""
+                    val ethMac = Regex("eth0[\\s\\S]*?HWaddr ([0-9A-F:]+)").find(ifRaw)?.groupValues?.get(1) ?: ""
+
+                    // 数据库快照 → 子设备
+                    val snap = File(recvDir, "gw_snap.db")
+                    if (snap.exists() && snap.length() > 0) enrichPlcDevicesFromDb(snap)
 
                     _plcInfo.value = PlcGatewayInfo(
                         version = version,
-                        model = jf(productRaw, "modelCode"),
-                        vendor = jf(productRaw, "vendorCode"),
-                        mqttHost = jf(mqttRaw, "host"),
-                        mqttPort = jf(mqttRaw, "port"),
-                        mqttUser = jf(mqttRaw, "username"),
-                        mqttPass = jf(mqttRaw, "password"),
-                        mqttClientId = jf(mqttRaw, "clientId"),
+                        model = jf(productJson, "modelCode"),
+                        vendor = jf(productJson, "vendorCode"),
+                        mqttHost = jf(mqttJson, "host"),
+                        mqttPort = jf(mqttJson, "port"),
+                        mqttUser = jf(mqttJson, "username"),
+                        mqttPass = jf(mqttJson, "password"),
+                        mqttClientId = jf(mqttJson, "clientId"),
                         mosquittoLines = emptyList(),
                     )
-
-                    // WiFi：SSID + 双网口 IP/MAC
-                    val wifiRaw = termOut("grep -E 'ssid=' /customer/jinyun/wifi/wpa_supplicant.conf; " +
-                        "ifconfig wlan0 2>/dev/null | head -2; ifconfig eth0 2>/dev/null | head -2")
-                    runCatching {
-                        val ssid = Regex("ssid=\"([^\"]+)\"").find(wifiRaw)?.groupValues?.get(1) ?: ""
-                        val wifiIp = Regex("wlan0[\\s\\S]*?inet addr:([0-9.]+)").find(wifiRaw)?.groupValues?.get(1) ?: ""
-                        val wifiMac = Regex("wlan0[\\s\\S]*?HWaddr ([0-9A-F:]+)").find(wifiRaw)?.groupValues?.get(1) ?: ""
-                        val ethIp = Regex("eth0[\\s\\S]*?inet addr:([0-9.]+)").find(wifiRaw)?.groupValues?.get(1) ?: ""
-                        val ethMac = Regex("eth0[\\s\\S]*?HWaddr ([0-9A-F:]+)").find(wifiRaw)?.groupValues?.get(1) ?: ""
-                        _plcWifi.value = PlcWifiInfo(ssid, wifiIp, wifiMac, ethIp, ethMac)
-                    }
-
-                    // 数据库快照（网关 tftp 推送到手机）
-                    val expected = File(recvDir, "gw_snap.db")
-                    val deadline = System.currentTimeMillis() + 15_000
-                    while (System.currentTimeMillis() < deadline && !dbOk) {
-                        if (expected.exists() && expected.length() > 0) {
-                            dbOk = true
-                            enrichPlcDevicesFromDb(expected)
-                        }
-                        delay(500)
-                    }
-                    if (!dbOk) pairLog("数据库快照未推送（设备列表暂缺）")
+                    _plcWifi.value = PlcWifiInfo(ssid, wifiIp, wifiMac, ethIp, ethMac)
                 } finally {
                     server.stop()
                 }
@@ -340,6 +353,12 @@ class GatewayDetailViewModel(
                 _plcInfoLoading.value = false
             }
         }
+    }
+
+
+    private fun extractJsonText(text: String): String? {
+        val st = text.indexOf("{"); val en = text.lastIndexOf("}")
+        return if (st >= 0 && en > st) text.substring(st, en + 1) else null
     }
 
     private suspend fun enrichPlcDevicesFromDb(snapshot: File) {
