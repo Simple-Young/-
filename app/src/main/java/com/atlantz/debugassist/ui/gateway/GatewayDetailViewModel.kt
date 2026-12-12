@@ -256,6 +256,9 @@ class GatewayDetailViewModel(
     private val _plcInfoError = MutableStateFlow<String?>(null)
     val plcInfoError: StateFlow<String?> = _plcInfoError
 
+    /** 网关信息加载时拉到的 lme_devices.db 本地快照，数据库 Tab 直接复用。 */
+    @Volatile private var plcDbSnapshot: File? = null
+
     /** 加载 PLC 网关信息：登录一次，网关侧 TFTP 推送全部文件到手机，本地解包分析。 */
     fun loadPlcGatewayInfo() {
         viewModelScope.launch {
@@ -278,28 +281,25 @@ class GatewayDetailViewModel(
                     val cred = settings.deviceCred(ip).first()
                         ?: SettingsRepository.DeviceCred(ip, defaultUser(), defaultPassword())
 
-                    // 登录一次 → 单条组合命令：网关侧准备全部文件并逐个 TFTP 推送到手机
-                    val combined = "grep -aom1 'LME_V[0-9.]*' /customer/jinyun/plcp_run > /tmp/gw_ver.txt 2>/dev/null; " +
-                        "cp /customer/jinyun/mqtt.info /tmp/gw_mqtt.info 2>/dev/null; " +
-                        "cp /customer/jinyun/product.info /tmp/gw_product.info 2>/dev/null; " +
-                        "grep -E 'ssid=' /customer/jinyun/wifi/wpa_supplicant.conf > /tmp/gw_wifi.txt 2>/dev/null; " +
-                        "ifconfig wlan0 > /tmp/gw_if.txt 2>/dev/null; ifconfig eth0 >> /tmp/gw_if.txt 2>/dev/null; " +
-                        "cp /customer/jinyun/data/lme_devices.db /tmp/gw_snap.db 2>/dev/null; " +
-                        "tftp -b 4096 -p -l /tmp/gw_ver.txt $phoneIp $tftpPort; " +
-                        "tftp -b 4096 -p -l /tmp/gw_mqtt.info $phoneIp $tftpPort; " +
-                        "tftp -b 4096 -p -l /tmp/gw_product.info $phoneIp $tftpPort; " +
-                        "tftp -b 4096 -p -l /tmp/gw_wifi.txt $phoneIp $tftpPort; " +
-                        "tftp -b 4096 -p -l /tmp/gw_if.txt $phoneIp $tftpPort; " +
+                    // 登录一次 → 单条组合命令：网关侧把文本/info 合并成一个文件（带标记分隔），
+                    // 数据库单独一个文件，共 2 次 TFTP 推送
+                    val combined = "{ " +
+                        "echo ===VER===; grep -aom1 'LME_V[0-9.]*' /customer/jinyun/plcp_run 2>/dev/null; " +
+                        "echo ===MQTT===; cat /customer/jinyun/mqtt.info 2>/dev/null; " +
+                        "echo ===PRODUCT===; cat /customer/jinyun/product.info 2>/dev/null; " +
+                        "echo ===WIFI===; grep -E 'ssid=' /customer/jinyun/wifi/wpa_supplicant.conf 2>/dev/null; " +
+                        "echo ===IF===; ifconfig wlan0 2>/dev/null; ifconfig eth0 2>/dev/null; " +
+                        "} > /tmp/gw_info.txt 2>/dev/null; " +
+                        "cp $PLC_DEVICES_DB /tmp/gw_snap.db 2>/dev/null; " +
+                        "tftp -b 4096 -p -l /tmp/gw_info.txt $phoneIp $tftpPort; " +
                         "tftp -b 4096 -p -l /tmp/gw_snap.db $phoneIp $tftpPort"
                     val all = com.atlantz.debugassist.net.telnet.TelnetSessionManager.oneShotBatch(
                         ip, telnetPort(), cred.user, cred.password, listOf(combined),
-                        collectMs = 20000,
+                        collectMs = 15000,
                     ) ?: throw IllegalStateException("Telnet 会话失败")
 
-                    // 等待文件到齐（gw_wifi.txt 允许为空/缺失，其余 5 个必须到齐）
-                    val expectNames = listOf(
-                        "gw_ver.txt", "gw_mqtt.info", "gw_product.info", "gw_if.txt", "gw_snap.db"
-                    )
+                    // 等待文件到齐（2 个文件：合并文本 + 数据库快照）
+                    val expectNames = listOf("gw_info.txt", "gw_snap.db")
                     val deadline = System.currentTimeMillis() + 25_000
                     while (System.currentTimeMillis() < deadline) {
                         val got = expectNames.count {
@@ -310,27 +310,39 @@ class GatewayDetailViewModel(
                         delay(500)
                     }
 
-                    // 本地解包分析
+                    // 本地按标记切分段落解析
                     fun read(name: String): String =
                         runCatching { File(recvDir, name).readText() }.getOrDefault("")
 
-                    val version = Regex("LME_V[0-9.]+").find(read("gw_ver.txt"))?.value ?: "未知"
-                    val mqttJson = extractJsonText(read("gw_mqtt.info")) ?: "{}"
-                    val productJson = extractJsonText(read("gw_product.info")) ?: "{}"
+                    val infoRaw = read("gw_info.txt")
+                    fun section(tag: String): String {
+                        val st = infoRaw.indexOf("===$tag===")
+                        if (st < 0) return ""
+                        val rest = infoRaw.substring(st + tag.length + 6)
+                        val next = Regex("===[A-Z]+===").find(rest)
+                        return if (next != null) rest.substring(0, next.range.first) else rest
+                    }
+
+                    val version = Regex("LME_V[0-9.]+").find(section("VER"))?.value ?: "未知"
+                    val mqttJson = extractJsonText(section("MQTT")) ?: "{}"
+                    val productJson = extractJsonText(section("PRODUCT")) ?: "{}"
                     fun jf(json: String, field: String): String =
                         Regex("\"$field\":\"([^\"]+)\"").find(json)?.groupValues?.get(1) ?: ""
 
-                    val wifiRaw = read("gw_wifi.txt")
+                    val wifiRaw = section("WIFI")
                     val ssid = Regex("ssid=\"([^\"]+)\"").find(wifiRaw)?.groupValues?.get(1) ?: ""
-                    val ifRaw = read("gw_if.txt")
+                    val ifRaw = section("IF")
                     val wifiIp = Regex("wlan0[\\s\\S]*?inet addr:([0-9.]+)").find(ifRaw)?.groupValues?.get(1) ?: ""
                     val wifiMac = Regex("wlan0[\\s\\S]*?HWaddr ([0-9A-F:]+)").find(ifRaw)?.groupValues?.get(1) ?: ""
                     val ethIp = Regex("eth0[\\s\\S]*?inet addr:([0-9.]+)").find(ifRaw)?.groupValues?.get(1) ?: ""
                     val ethMac = Regex("eth0[\\s\\S]*?HWaddr ([0-9A-F:]+)").find(ifRaw)?.groupValues?.get(1) ?: ""
 
-                    // 数据库快照 → 子设备
+                    // 数据库快照 → 子设备（并登记给数据库 Tab 复用，避免重复下载）
                     val snap = File(recvDir, "gw_snap.db")
-                    if (snap.exists() && snap.length() > 0) enrichPlcDevicesFromDb(snap)
+                    if (snap.exists() && snap.length() > 0) {
+                        enrichPlcDevicesFromDb(snap)
+                        plcDbSnapshot = snap
+                    }
 
                     _plcInfo.value = PlcGatewayInfo(
                         version = version,
@@ -407,6 +419,10 @@ class GatewayDetailViewModel(
     /** 数据库 glob：zigbee=/root 下，PLC=/customer/jinyun/data */
     private fun dbGlob(): String =
         if (type == GwType.PLC) "/customer/jinyun/data/*.db" else "/root/*.db /root/database*"
+
+    private companion object {
+        const val PLC_DEVICES_DB = "/customer/jinyun/data/lme_devices.db"
+    }
 
     private suspend fun defaultLogSource(): String =
         if (type == GwType.PLC) "tail -f /customer/jinyun/log/logclass-debug.log" else "logread -f"
@@ -955,10 +971,17 @@ class GatewayDetailViewModel(
             try {
                 val ctx = DebugAssistApp.get()
                 val local = File(ctx.cacheDir, "remote_" + path.substringAfterLast('/'))
-                gwFetchFile(path, local)
+                // 网关信息页已拉过快照且目标一致（PLC 的 lme_devices.db）→ 直接复用，不重复下载
+                val snap = plcDbSnapshot
+                val usingSnapshot = type == GwType.PLC &&
+                    path == PLC_DEVICES_DB && snap != null && snap.exists() && snap.length() > 0
+                if (!usingSnapshot) {
+                    gwFetchFile(path, local)
+                }
                 dbHandle?.close()
                 dbHandle = android.database.sqlite.SQLiteDatabase.openDatabase(
-                    local.path, null, android.database.sqlite.SQLiteDatabase.OPEN_READONLY
+                    (if (usingSnapshot) snap else local)!!.path,
+                    null, android.database.sqlite.SQLiteDatabase.OPEN_READONLY
                 )
                 _dbOpenFile.value = path
                 val tables = mutableListOf<DbTable>()
