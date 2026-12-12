@@ -26,6 +26,8 @@ object GatewaySessionRegistry {
         /** 劫持到 App broker（由网关详情页注册；页面销毁后闭包仍可用）。 */
         var applyHijack: (suspend () -> String)? = null,
         var restoreHijack: (suspend () -> String)? = null,
+        /** 路由器劫持模式下：不改网关配置，仅重启网关服务使其重新解析/重连。 */
+        var restartService: (suspend () -> String)? = null,
     )
 
     private val _sessions = MutableStateFlow<List<Entry>>(emptyList())

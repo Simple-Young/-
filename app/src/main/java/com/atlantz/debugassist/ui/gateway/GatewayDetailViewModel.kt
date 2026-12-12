@@ -53,6 +53,18 @@ class GatewayDetailViewModel(
         sessionEntry.restoreHijack = {
             if (type == GwType.PLC) plcRestoreNow() else zigbeeRestoreNow()
         }
+        // 路由器劫持模式：只重启网关服务（重新解析 DNS / 重连），不改网关配置
+        sessionEntry.restartService = {
+            if (type == GwType.PLC) {
+                gwExec("kill \$(pidof plcp_run)")
+                delay(8000)
+                "PLC 网关服务已重启（plcp_run），将按路由器 DNS 重新连接"
+            } else {
+                ssh.execCmd("/etc/init.d/zigbee_bridge restart")
+                delay(3000)
+                "zigbee 网关服务已重启（zigbee_bridge），将按路由器 DNS 重新连接"
+            }
+        }
     }
 
     private val _gwInfo = MutableStateFlow<com.atlantz.debugassist.net.scan.GatewayInfo?>(null)

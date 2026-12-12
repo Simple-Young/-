@@ -92,6 +92,9 @@ fun BrokerScreen(vm: BrokerViewModel = viewModel(factory = BrokerViewModel.Facto
         // -------- 网关 MQTT 劫持（重定向到 App broker）集中管理 --------
         GatewayHijackCard()
 
+        // -------- 路由器级劫持（免改网关，一次覆盖全部网关） --------
+        RouterHijackCard()
+
         // -------- connected clients --------
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -225,3 +228,79 @@ private fun GatewayHijackCard() {
 }
 
 
+
+/** 路由器级劫持：在路由器把 mqtt.ikingcity.com 解析/DNAT 到手机，网关重启即连 App broker。 */
+@Composable
+private fun RouterHijackCard() {
+    val sessions by com.atlantz.debugassist.net.gateway.GatewaySessionRegistry.sessions.collectAsState()
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var cloudIp by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
+    var status by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
+    val phoneIp = androidx.compose.runtime.remember { NetUtil.localIpv4Addresses().firstOrNull() ?: "" }
+
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            cloudIp = runCatching { java.net.InetAddress.getByName("mqtt.ikingcity.com").hostAddress }.getOrNull()
+        }
+    }
+
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("路由器级劫持（免改网关）", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "在路由器上把 mqtt.ikingcity.com 指向手机，之后任意网关只需重启服务即可连入 App broker，" +
+                    "无需逐台修改配置。要求手机 IP 固定（建议路由器 DHCP 静态绑定）。当前：手机 $phoneIp，云端 " +
+                    (cloudIp ?: "解析中…"),
+                style = MaterialTheme.typography.labelSmall,
+            )
+            Text("OpenWrt 路由器配置（SSH 后执行）：", style = MaterialTheme.typography.titleSmall)
+            val cmds = buildString {
+                appendLine("# 1) DNS 劫持：域名解析到手机")
+                appendLine("uci add_list dhcp.@dnsmasq[0].address='/mqtt.ikingcity.com/$phoneIp'")
+                appendLine("uci commit dhcp && /etc/init.d/dnsmasq restart")
+                appendLine("# 2) 拦截设备直查外部 DNS（PLC 直连 114.114.114.114 时必须）")
+                appendLine("iptables -t nat -A PREROUTING -i br-lan -p udp --dport 53 -j DNAT --to :53")
+                appendLine("iptables -t nat -A PREROUTING -i br-lan -p tcp --dport 53 -j DNAT --to :53")
+                cloudIp?.let {
+                    appendLine("# 3) 或直接劫持 MQTT 连接（更彻底，不依赖 DNS）")
+                    appendLine("iptables -t nat -A PREROUTING -p tcp -d $it --dport 1883 -j DNAT --to $phoneIp:1883")
+                }
+            }
+            Text(
+                cmds,
+                style = MaterialTheme.typography.labelSmall,
+                fontFamily = FontFamily.Monospace,
+            )
+            Text(
+                "普通路由器：管理页找「自定义 hosts / DNS 设置」加 mqtt.ikingcity.com → $phoneIp；" +
+                    "不支持自定义 DNS 的路由器无法走路由级劫持。恢复：删除以上条目并重启网关服务。",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.outline,
+            )
+            val restartable = sessions.filter { it.restartService != null }
+            if (restartable.isNotEmpty()) {
+                Text("路由器配置生效后，重启网关服务使其重新连接：", style = MaterialTheme.typography.titleSmall)
+                restartable.forEach { s ->
+                    val typeLabel = when (s.type) {
+                        com.atlantz.debugassist.net.scan.GwType.ZIGBEE -> "zigbee"
+                        com.atlantz.debugassist.net.scan.GwType.PLC -> "plc"
+                        else -> "设备"
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                    ) {
+                        Text("${s.ip}（$typeLabel）", style = MaterialTheme.typography.bodySmall)
+                        OutlinedButton(onClick = {
+                            scope.launch { status = s.restartService?.invoke() ?: "" }
+                        }) { Text("重启重连") }
+                    }
+                }
+            }
+            status?.let {
+                Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+            }
+        }
+    }
+}
