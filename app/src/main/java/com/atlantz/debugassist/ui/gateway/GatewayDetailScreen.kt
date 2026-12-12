@@ -64,7 +64,7 @@ fun GatewayDetailScreen(
         when (type) {
             GwType.ZIGBEE -> listOf("终端", "IPK 管理", "日志", "网关信息", "数据库", "配网", "MQTT")
             GwType.PLC -> listOf("网关信息", "终端", "日志", "数据库", "配网", "MQTT")
-            GwType.GENERIC -> listOf("终端", "数据库", "配网", "MQTT")
+            GwType.GENERIC -> listOf("终端", "网关信息", "数据库", "配网", "MQTT")
         }
     }
     var tab by rememberSaveable { mutableStateOf(0) }
