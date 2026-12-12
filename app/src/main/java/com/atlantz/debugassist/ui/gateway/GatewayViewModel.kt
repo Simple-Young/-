@@ -43,6 +43,8 @@ class GatewayViewModel : ViewModel() {
                     scanner.enrichWithGatewayInfo(gw)
                 }
             }
+            // 登记 MQTT 客户端页的可连接 broker（zigbee 网关优先展示）
+            com.atlantz.debugassist.net.gateway.MqttBrokerRegistry.updateFromDevices(scanner.devices.value)
         }
     }
 

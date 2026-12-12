@@ -162,6 +162,36 @@ object DeviceConnector {
 }
 
 /**
+ * 可连接 broker 注册表：扫描发现的开放 1883 端口设备 + App 本地 broker。
+ * MQTT 客户端页展示并可一键连接；zigbee 中枢网关排最前（主要连接对象）。
+ */
+object MqttBrokerRegistry {
+
+    data class Broker(
+        val host: String,
+        val port: Int = 1883,
+        val label: String,
+        val preferred: Boolean = false,
+    )
+
+    private val _brokers = MutableStateFlow<List<Broker>>(emptyList())
+    val brokers: StateFlow<List<Broker>> = _brokers
+
+    /** 扫描完成后调用：把开放 MQTT 端口的设备登记为可连接 broker。 */
+    fun updateFromDevices(devices: List<com.atlantz.debugassist.net.scan.ScannedDevice>) {
+        val found = devices.filter { d -> d.openPorts.any { it.port == 1883 } }.map { d ->
+            when (d.gwType) {
+                GwType.ZIGBEE -> Broker(d.ip, label = "zigbee 中枢网关", preferred = true)
+                GwType.PLC -> Broker(d.ip, label = "plc 中枢网关（本地 mosquitto）")
+                else -> Broker(d.ip, label = "MQTT 设备")
+            }
+        }
+        _brokers.value = (found + Broker("127.0.0.1", label = "App 本地 broker"))
+            .sortedByDescending { it.preferred }
+    }
+}
+
+/**
  * 网关 MQTT 劫持（重定向到 App 内嵌 broker）状态注册表。
  * 在「MQTT 服务端」页集中展示所有被劫持的网关并可一键恢复。
  */

@@ -70,6 +70,52 @@ fun MqttClientScreen(vm: MqttClientViewModel = viewModel(factory = MqttClientVie
             }
         )
 
+        // -------- 可连接 broker（扫描发现 + 本地，一键连接） --------
+        val brokers by com.atlantz.debugassist.net.gateway.MqttBrokerRegistry.brokers.collectAsState()
+        if (brokers.isNotEmpty()) {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("可连接 Broker", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "来自设备扫描；zigbee 中枢网关为主要连接对象。",
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                    brokers.forEach { b ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                        ) {
+                            Column {
+                                Text(
+                                    b.label + if (b.preferred) "（主要）" else "",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (b.preferred) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.onSurface,
+                                )
+                                Text(
+                                    "${b.host}:${b.port}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = MaterialTheme.colorScheme.outline,
+                                )
+                            }
+                            Button(
+                                onClick = {
+                                    host = b.host
+                                    port = b.port.toString()
+                                    user = ""
+                                    password = ""
+                                    vm.connect(b.host, b.port, "", "")
+                                },
+                                enabled = state != MqttClientState.CONNECTING,
+                            ) { Text("连接") }
+                        }
+                    }
+                }
+            }
+        }
+
         // -------- connection --------
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
