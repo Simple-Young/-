@@ -27,6 +27,7 @@ import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -60,16 +61,24 @@ fun GatewayDetailScreen(
 
     // 终端不自动连接，由用户在终端页点击「连接」触发。
 
-    // GENERIC 设备一旦成功拉到网关 overview（8080 API 正常 = zigbee 网关识别不准的场景），
-    // 自动升级为完整 zigbee Tab 集
+    // GENERIC 设备：拉到网关 overview（zigbee API 正常）或探测到 OpenWrt（opkg）时，
+    // 自动显示 IPK 管理等完整 Tab
     val overviewState by vm.overview.collectAsState()
-    val tabs = remember(type, overviewState) {
+    val openwrtDetected by vm.openwrtDetected.collectAsState()
+    LaunchedEffect(Unit) { if (type == GwType.GENERIC) vm.detectOpenwrt() }
+    val tabs = remember(type, overviewState, openwrtDetected) {
+        val zigbeeTabs = listOf("终端", "IPK 管理", "日志", "网关信息", "数据库", "配网", "MQTT")
         when (type) {
-            GwType.ZIGBEE -> listOf("终端", "IPK 管理", "日志", "网关信息", "数据库", "配网", "MQTT")
+            GwType.ZIGBEE -> zigbeeTabs
             GwType.PLC -> listOf("网关信息", "终端", "日志", "数据库", "配网", "MQTT")
-            GwType.GENERIC -> if (overviewState != null)
-                listOf("终端", "IPK 管理", "日志", "网关信息", "数据库", "配网", "MQTT")
-            else listOf("终端", "网关信息", "数据库", "配网", "MQTT")
+            GwType.GENERIC -> buildList {
+                add("终端")
+                if (openwrtDetected) add("IPK 管理")
+                add("网关信息")
+                add("数据库")
+                add("配网")
+                add("MQTT")
+            }
         }
     }
     var tab by rememberSaveable { mutableStateOf(0) }

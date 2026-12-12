@@ -743,6 +743,25 @@ class GatewayDetailViewModel(
         }
     }
 
+    /** OpenWrt 探测：SSH 已连接时检查 opkg，识别成功则详情页显示 IPK 管理。 */
+    private val _openwrtDetected = MutableStateFlow(false)
+    val openwrtDetected: StateFlow<Boolean> = _openwrtDetected
+
+    fun detectOpenwrt() {
+        if (_openwrtDetected.value) return
+        viewModelScope.launch {
+            try {
+                if (ssh.state.value != com.atlantz.debugassist.net.ssh.SshState.CONNECTED) return@launch
+                val out = ssh.execCmd(
+                    "cat /etc/openwrt_release 2>/dev/null | head -1; which opkg 2>/dev/null"
+                ).trim()
+                _openwrtDetected.value = out.contains("OpenWrt") || out.contains("/usr/bin/opkg") ||
+                    out.contains("/bin/opkg")
+            } catch (_: Exception) {
+            }
+        }
+    }
+
     fun installPackage(localFile: File) {
         viewModelScope.launch {
             _busy.value = true
