@@ -1059,6 +1059,14 @@ class GatewayDetailViewModel(
      * Android 10+ 走 MediaStore（无需存储权限），旧版本直接写文件。
      * 返回用户可见的相对路径。
      */
+    private fun openDbFile(local: File, path: String) {
+        dbHandle?.close()
+        dbHandle = android.database.sqlite.SQLiteDatabase.openDatabase(
+            local.path, null, android.database.sqlite.SQLiteDatabase.OPEN_READONLY
+        )
+        _dbOpenFile.value = path
+    }
+
     private fun saveToDownloads(fileName: String, source: File): String {
         val ctx = DebugAssistApp.get()
         return if (android.os.Build.VERSION.SDK_INT >= 29) {
@@ -1066,6 +1074,21 @@ class GatewayDetailViewModel(
                 put(android.provider.MediaStore.Downloads.DISPLAY_NAME, fileName)
                 put(android.provider.MediaStore.Downloads.MIME_TYPE, "application/octet-stream")
                 put(android.provider.MediaStore.Downloads.RELATIVE_PATH, "Download/DebugAssist")
+            }
+            // 同名文件先删除旧条目，避免每次下载堆积副本
+            ctx.contentResolver.query(
+                android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                arrayOf(android.provider.MediaStore.Downloads._ID),
+                "${android.provider.MediaStore.Downloads.DISPLAY_NAME}=? AND ${android.provider.MediaStore.Downloads.RELATIVE_PATH}=?",
+                arrayOf(fileName, "Download/DebugAssist"), null
+            )?.use { cur ->
+                while (cur.moveToNext()) {
+                    val id = cur.getLong(0)
+                    ctx.contentResolver.delete(
+                        android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                        "${android.provider.MediaStore.Downloads._ID}=?", arrayOf(id.toString())
+                    )
+                }
             }
             val uri = ctx.contentResolver.insert(
                 android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values
@@ -1195,28 +1218,29 @@ class GatewayDetailViewModel(
     }
 
     /** Download the db from the gateway and open it read-only locally. */
-    fun openDb(path: String) {
+    fun openDb(path: String, force: Boolean = false) {
         viewModelScope.launch {
             _dbBusy.value = true
             _dbError.value = null
             try {
                 val ctx = DebugAssistApp.get()
                 val local = File(ctx.cacheDir, "remote_" + path.substringAfterLast('/'))
+                // 缓存已有且非强制 → 直接打开，不重复下载
+                if (local.exists() && local.length() > 0 && !force) {
+                    openDbFile(local, path)
+                    return@launch
+                }
                 // 网关信息页已拉过快照且目标一致（PLC 的 lme_devices.db）→ 直接复用，不重复下载
                 val snap = plcDbSnapshot
                 val usingSnapshot = type == GwType.PLC &&
                     path == PLC_DEVICES_DB && snap != null && snap.exists() && snap.length() > 0
                 if (!usingSnapshot) {
                     gwFetchFile(path, local)
-                runCatching {
-                    saveToDownloads("remote_" + path.substringAfterLast('/'), local)
+                } else if (force) {
+                    gwFetchFile(path, local)
                 }
-                }
-                dbHandle?.close()
-                dbHandle = android.database.sqlite.SQLiteDatabase.openDatabase(
-                    (if (usingSnapshot) snap else local)!!.path,
-                    null, android.database.sqlite.SQLiteDatabase.OPEN_READONLY
-                )
+                runCatching { saveToDownloads(path.substringAfterLast('/'), local) }
+                openDbFile(local, path)
                 _dbOpenFile.value = path
                 val tables = mutableListOf<DbTable>()
                 dbHandle?.rawQuery(

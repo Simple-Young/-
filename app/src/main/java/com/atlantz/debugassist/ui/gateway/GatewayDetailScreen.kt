@@ -789,6 +789,12 @@ private fun DatabaseTab(vm: GatewayDetailViewModel) {
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column {
+                        Text(f.path, style = MaterialTheme.typography.bodySmall)
+                        Text(
+                            "${f.sizeKb}KB · ${f.mtime}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.outline,
+                        )
                         Text(
                             f.path.substringAfterLast('/'),
                             style = MaterialTheme.typography.bodySmall,
@@ -799,12 +805,19 @@ private fun DatabaseTab(vm: GatewayDetailViewModel) {
                             style = MaterialTheme.typography.labelSmall,
                         )
                     }
-                    Text(
-                        if (openFile == f.path) "已打开" else "点击下载打开",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (openFile == f.path) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.outline,
-                    )
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(
+                            if (openFile == f.path) "已打开" else "点击打开",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (openFile == f.path) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.outline,
+                        )
+                        TextButton(
+                            onClick = { vm.openDb(f.path, force = true) },
+                            enabled = !busy,
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
+                        ) { Text("重新下载", style = MaterialTheme.typography.labelSmall) }
+                    }
                 }
             }
         }
