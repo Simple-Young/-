@@ -1075,18 +1075,19 @@ class GatewayDetailViewModel(
                 put(android.provider.MediaStore.Downloads.MIME_TYPE, "application/octet-stream")
                 put(android.provider.MediaStore.Downloads.RELATIVE_PATH, "Download/DebugAssist")
             }
-            // 同名文件先删除旧条目，避免每次下载堆积副本
+            // 同名文件先删除旧条目（MIUI 的 relative_path 带尾斜杠，按名称匹配最可靠）
             ctx.contentResolver.query(
                 android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI,
                 arrayOf(android.provider.MediaStore.Downloads._ID),
-                "${android.provider.MediaStore.Downloads.DISPLAY_NAME}=? AND ${android.provider.MediaStore.Downloads.RELATIVE_PATH}=?",
-                arrayOf(fileName, "Download/DebugAssist"), null
+                "${android.provider.MediaStore.Downloads.DISPLAY_NAME}=?",
+                arrayOf(fileName), null
             )?.use { cur ->
-                while (cur.moveToNext()) {
-                    val id = cur.getLong(0)
+                val ids = mutableListOf<String>()
+                while (cur.moveToNext()) ids.add(cur.getLong(0).toString())
+                ids.forEach { id ->
                     ctx.contentResolver.delete(
                         android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI,
-                        "${android.provider.MediaStore.Downloads._ID}=?", arrayOf(id.toString())
+                        "${android.provider.MediaStore.Downloads._ID}=?", arrayOf(id)
                     )
                 }
             }
