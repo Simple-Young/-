@@ -899,20 +899,21 @@ class GatewayDetailViewModel(
         }
     }
 
-    /** Save current terminal (log) content to a timestamped file in app storage. */
+    /** Save current terminal (log) content to Download/DebugAssist folder. */
     fun saveLogs() {
         viewModelScope.launch {
             _logSaving.value = true
             try {
-                val ctx = DebugAssistApp.get()
-                val dir = ctx.getExternalFilesDir("logs") ?: ctx.filesDir
                 val ts = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US)
                     .format(java.util.Date())
-                val f = File(dir, "gateway_${ip.replace('.', '_')}_$ts.log")
+                val name = "gateway_${ip.replace('.', '_')}_$ts.log"
                 val text = (if (type == GwType.PLC) telnet.lines.value else ssh.lines.value)
                     .joinToString("\n") { "[${it.time}] ${it.text}" }
-                f.writeText(text)
-                _savedPath.value = f.absolutePath
+                val tmp = File(DebugAssistApp.get().cacheDir, "save_$name")
+                tmp.writeText(text)
+                val saved = saveToDownloads(name, tmp)
+                _savedPath.value = saved
+                tmp.delete()
             } catch (_: Exception) {
                 _savedPath.value = null
             } finally {
