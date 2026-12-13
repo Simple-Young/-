@@ -27,12 +27,15 @@ class GatewayViewModel : ViewModel() {
 
     private var scanJob: Job? = null
 
+    /** 切换 Wi-Fi/网络后刷新本机 IP（页面重新进入时也会调用）。 */
+    fun refreshLocalIp() {
+        _localIp.value = NetUtil.localIpv4Addresses().firstOrNull() ?: ""
+    }
+
     fun startScan() {
+        refreshLocalIp()
         val ip = _localIp.value
-        if (ip.isBlank()) {
-            _localIp.value = NetUtil.localIpv4Addresses().firstOrNull() ?: ""
-            if (_localIp.value.isBlank()) return
-        }
+        if (ip.isBlank()) return
         scanJob = viewModelScope.launch {
             scanner.scan(_localIp.value)
             // ARP 表在 Android 10+ 对 app 不可读，用网关 UDP 心跳补 MAC

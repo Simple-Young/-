@@ -34,6 +34,8 @@ fun GatewayScreen(
     vm: GatewayViewModel = viewModel(factory = GatewayViewModel.Factory()),
 ) {
     val state by vm.scanState.collectAsState()
+    // 切换 Wi-Fi/网络后回到本页时刷新本机 IP
+    androidx.compose.runtime.LaunchedEffect(Unit) { vm.refreshLocalIp() }
     val devices by vm.devices.collectAsState()
     val progress by vm.progress.collectAsState()
     val localIp by vm.localIp.collectAsState()
