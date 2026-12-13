@@ -55,6 +55,7 @@ object MiWifiClient {
                 URLEncoder.encode("password", "UTF-8") + "=$pwdHash&" +
                 "logtype=2&" + URLEncoder.encode("nonce", "UTF-8") + "=" + URLEncoder.encode(nonce, "UTF-8")
             val resp = http("http://$routerIp/cgi-bin/luci/api/xqsystem/login", form)
+            android.util.Log.i("MiWifiClient", "login resp: " + resp.take(150))
             val j = JSONObject(resp)
             if (j.optInt("code", -1) != 0) return null
             j.optString("token").takeIf { it.isNotBlank() }
@@ -65,6 +66,7 @@ object MiWifiClient {
     fun deviceList(routerIp: String, token: String): List<RouterDevice> {
         routerIpHost = routerIp
         val resp = http("http://$routerIp/cgi-bin/luci/;stok=$token/api/misystem/devicelist")
+        android.util.Log.i("MiWifiClient", "devicelist resp: " + resp.take(200))
         val list = mutableListOf<RouterDevice>()
         runCatching {
             val arr = JSONObject(resp).optJSONArray("list") ?: return list
