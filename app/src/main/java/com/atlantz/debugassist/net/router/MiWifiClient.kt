@@ -65,7 +65,7 @@ object MiWifiClient {
     /** 设备列表（含 MAC/IP/连接类型）。 */
     fun deviceList(routerIp: String, token: String): List<RouterDevice> {
         routerIpHost = routerIp
-        val resp = http("http://$routerIp/cgi-bin/luci/;stok=$token/api/misystem/devicelist")
+        val resp = http("http://$routerIp/cgi-bin/luci/;stok=$token/api/misystem/devicelist?mlo=1")
         android.util.Log.i("MiWifiClient", "devicelist resp: " + resp.take(200))
         val list = mutableListOf<RouterDevice>()
         runCatching {

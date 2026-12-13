@@ -51,6 +51,7 @@ class SettingsRepository(private val context: Context) {
         val HTTP_ROOT = stringPreferencesKey("http_root")
         val HTTP_PORT = intPreferencesKey("http_port")
         val HTTP_ENABLED = booleanPreferencesKey("http_enabled")
+        val ROUTER_PASSWORD = stringPreferencesKey("router_password")
         val BROKER_PORT = intPreferencesKey("broker_port")
 
         // Per-device saved credentials: key "device_cred:<ip>" -> JSON {user, password}
@@ -161,6 +162,9 @@ class SettingsRepository(private val context: Context) {
     }
     fun httpPort(): Flow<Int> = context.dataStore.data.map { it[Keys.HTTP_PORT] ?: 8080 }
     fun httpEnabled(): Flow<Boolean> = context.dataStore.data.map { it[Keys.HTTP_ENABLED] ?: false }
+    fun routerPassword(): Flow<String> = context.dataStore.data.map {
+        it[Keys.ROUTER_PASSWORD]?.takeIf(String::isNotBlank) ?: "wxjy8888"
+    }
     fun brokerPort(): Flow<Int> = context.dataStore.data.map { it[Keys.BROKER_PORT] ?: 1883 }
 
     suspend fun setTftpRoot(path: String) = context.dataStore.edit { it[Keys.TFTP_ROOT] = path }
@@ -168,6 +172,7 @@ class SettingsRepository(private val context: Context) {
     suspend fun setHttpRoot(path: String) = context.dataStore.edit { it[Keys.HTTP_ROOT] = path }
     suspend fun setHttpPort(port: Int) = context.dataStore.edit { it[Keys.HTTP_PORT] = port }
     suspend fun setHttpEnabled(enabled: Boolean) = context.dataStore.edit { it[Keys.HTTP_ENABLED] = enabled }
+    suspend fun setRouterPassword(pwd: String) = context.dataStore.edit { it[Keys.ROUTER_PASSWORD] = pwd }
     suspend fun setBrokerPort(port: Int) = context.dataStore.edit { it[Keys.BROKER_PORT] = port }
 
     private fun defaultRoot(): String = defaultRoot(context)

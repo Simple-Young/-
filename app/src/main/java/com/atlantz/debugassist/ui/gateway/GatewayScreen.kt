@@ -12,7 +12,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Card
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -20,6 +22,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -28,6 +32,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.atlantz.debugassist.net.scan.ScanState
 import com.atlantz.debugassist.net.scan.ScannedDevice
+import com.atlantz.debugassist.net.router.MiWifiClient
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun GatewayScreen(
@@ -36,9 +43,13 @@ fun GatewayScreen(
     val state by vm.scanState.collectAsState()
     // 切换 Wi-Fi/网络后回到本页时刷新本机 IP
     androidx.compose.runtime.LaunchedEffect(Unit) { vm.refreshLocalIp() }
+
+    // 路由器设备列表弹窗（点击路由器卡片打开）
+    var showRouterDialog by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     val devices by vm.devices.collectAsState()
     val progress by vm.progress.collectAsState()
     val localIp by vm.localIp.collectAsState()
+    val routerIp = localIp.substringBeforeLast('.') + ".1"
 
     Column(modifier = Modifier.fillMaxSize().padding(8.dp)) {
         Row(
@@ -85,20 +96,129 @@ fun GatewayScreen(
                 }
             }
             items(devices, key = { it.ip }) { device ->
-                DeviceCard(device = device)
+                DeviceCard(device = device, onRouterList = { showRouterDialog = true })
             }
         }
 
         Text(
-            "点击设备自动连接并加入侧边栏「已连接网关」，工具页从侧边栏进入。",
+            "点击设备自动连接并加入侧边栏「已连接网关」，工具页从侧边栏进入。小米路由器点击可查看其设备列表。",
             style = MaterialTheme.typography.labelSmall,
             modifier = Modifier.padding(vertical = 4.dp),
         )
     }
+
+    if (showRouterDialog) {
+        RouterDeviceListDialog(routerIp = routerIp, onDismiss = { showRouterDialog = false })
+    }
+}
+
+/** 路由器设备列表弹窗：登录小米路由器拉取设备 MAC/连接方式；登录失败时提示输入管理密码。 */
+@Composable
+private fun RouterDeviceListDialog(routerIp: String, onDismiss: () -> Unit) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val savedPassword = androidx.compose.runtime.remember {
+        com.atlantz.debugassist.DebugAssistApp.get().settings.run {
+            // 同步读取默认值；实际值由 DataStore 提供，这里先给默认
+            "wxjy8888"
+        }
+    }
+    var password by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(savedPassword) }
+    var devices by androidx.compose.runtime.remember {
+        androidx.compose.runtime.mutableStateOf(
+            listOf<com.atlantz.debugassist.net.router.MiWifiClient.RouterDevice>()
+        )
+    }
+    var needLogin by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(true) }
+    var busy by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    var error by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+
+    fun tryLogin() {
+        busy = true; error = ""
+        scope.launch {
+            try {
+                val list = withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    val token = MiWifiClient.login(routerIp, password)
+                        ?: throw IllegalStateException("登录失败（密码错误或非小米路由器）")
+                    MiWifiClient.deviceList(routerIp, token)
+                }
+                devices = list
+                needLogin = false
+                error = ""
+            } catch (e: Exception) {
+                error = e.message ?: "登录失败"
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    androidx.compose.runtime.LaunchedEffect(Unit) { if (!needLogin || password.isNotBlank()) tryLogin() }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("路由器设备列表（$routerIp）") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (needLogin) {
+                    OutlinedTextField(
+                        value = password,
+                        onValueChange = { password = it },
+                        label = { Text("路由器管理密码") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                    )
+                    Button(onClick = { tryLogin() }, enabled = !busy) {
+                        Text(if (busy) "登录中..." else "登录")
+                    }
+                } else if (devices.isEmpty()) {
+                    Text("（设备列表为空）", style = MaterialTheme.typography.labelSmall)
+                } else {
+                    Text(
+                        "在线设备 (${devices.size})",
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        devices.forEach { d ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Column {
+                                    Text(
+                                        d.name,
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                    Text(
+                                        "${d.mac} · ${d.ip}" +
+                                            (com.atlantz.debugassist.net.router.MiWifiClient.typeLabel(d.type)
+                                                .takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = MaterialTheme.colorScheme.outline,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                if (error.isNotBlank()) {
+                    Text(
+                        error,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = onDismiss) { Text("关闭") }
+        },
+    )
 }
 
 @Composable
-private fun DeviceCard(device: ScannedDevice) {
+private fun DeviceCard(device: ScannedDevice, onRouterList: () -> Unit = {}) {
     // 响应式订阅注册表：点击后 entry 才被创建，须随 sessions 变化重新组合
     val sessions by com.atlantz.debugassist.net.gateway.GatewaySessionRegistry.sessions.collectAsState()
     val entry = sessions.firstOrNull { it.ip == device.ip }
@@ -123,7 +243,10 @@ private fun DeviceCard(device: ScannedDevice) {
 
     Card(modifier = Modifier
         .fillMaxWidth()
-        .clickable { com.atlantz.debugassist.net.gateway.DeviceConnector.connect(device.ip, device.gwType) }) {
+        .clickable {
+            if (device.isRouter) onRouterList()
+            else com.atlantz.debugassist.net.gateway.DeviceConnector.connect(device.ip, device.gwType)
+        }) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -163,6 +286,7 @@ private fun DeviceCard(device: ScannedDevice) {
                 when {
                     connected -> "已连接 · 从侧边栏进入工具页"
                     connecting -> "连接中..."
+                    device.isRouter -> "点击查看设备列表 →"
                     else -> "点击连接 →"
                 },
                 style = MaterialTheme.typography.labelSmall,
