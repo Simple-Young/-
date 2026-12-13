@@ -307,7 +307,9 @@ class GatewayDetailViewModel(
 
     /** 加载 PLC 网关信息：登录一次，网关侧 TFTP 推送全部文件到手机，本地解包分析。
      *  已成功加载过则直接复用缓存（本 VM 或全局缓存，仅刷新按钮 force=true 才重新拉取）。 */
-    fun loadPlcGatewayInfo(force: Boolean = false) {
+    fun loadPlcGatewayInfo(force: Boolean = false) = loadPlcGatewayInternal(force, allowRetry = true)
+
+    private fun loadPlcGatewayInternal(force: Boolean, allowRetry: Boolean) {
         val existing = _plcInfo.value
         if (existing != null &&
             (existing.model.isNotBlank() || existing.mqttHost.isNotBlank() ||
@@ -413,6 +415,14 @@ class GatewayDetailViewModel(
                         enrichPlcDevicesFromDb(snap)
                         plcDbSnapshot = snap
                         com.atlantz.debugassist.net.gateway.GatewayInfoCache.plcDevices = _plcDevices.value
+                    }
+
+                    // 文件没到（差网络 TFTP 丢包）→ 自动重试一次
+                    if (infoRaw.isBlank() && allowRetry) {
+                        _plcInfoError.value = "加载失败（网络质量差，传输丢包），自动重试..."
+                        delay(2000)
+                        loadPlcGatewayInternal(force, allowRetry = false)
+                        return@launch
                     }
 
                     // 只有真拿到了合并文件才覆盖；失败时保留旧数据（不把好数据洗成空）
