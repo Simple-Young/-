@@ -17,6 +17,7 @@ data class ScannedDevice(
     val openPorts: List<PortInfo>,
     val mac: String? = null,
     val isRouter: Boolean = false,
+    val connType: String? = null, // 有线 / 2.4G / 5G（路由器 API 补充）
 ) {
     val label: String
         get() = openPorts.firstOrNull()?.label ?: ip
@@ -147,6 +148,19 @@ class LanScanner {
         _devices.value = _devices.value.map { d ->
             val gw = gateways[d.ip]
             if (d.mac == null && gw != null && gw.mac.isNotBlank()) d.copy(mac = gw.mac.uppercase()) else d
+        }
+    }
+
+    /** 用路由器设备列表补 MAC + 连接方式（ip → mac/connType）。 */
+    fun enrichWithRouterInfo(routerDevices: Map<String, Pair<String, String>>) {
+        if (routerDevices.isEmpty()) return
+        _devices.value = _devices.value.map { d ->
+            val r = routerDevices[d.ip] ?: return@map d
+            val (mac, conn) = r
+            d.copy(
+                mac = d.mac ?: mac.uppercase(),
+                connType = conn.ifBlank { null },
+            )
         }
     }
 

@@ -11,7 +11,9 @@ import com.atlantz.debugassist.util.NetUtil
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class GatewayViewModel : ViewModel() {
 
@@ -48,6 +50,21 @@ class GatewayViewModel : ViewModel() {
             }
             // 登记 MQTT 客户端页的可连接 broker（zigbee 网关优先展示）
             com.atlantz.debugassist.net.gateway.MqttBrokerRegistry.updateFromDevices(scanner.devices.value)
+            // 路由器 API 补全设备 MAC + 连接方式（有线/2.4G/5G）；网络请求须在 IO 线程
+            val routerDevs: List<com.atlantz.debugassist.net.router.MiWifiClient.RouterDevice> =
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    val routerIp = _localIp.value.substringBeforeLast('.') + ".1"
+                    val token = com.atlantz.debugassist.net.router.MiWifiClient.login(routerIp, "wxjy8888")
+                        ?: return@withContext mutableListOf<com.atlantz.debugassist.net.router.MiWifiClient.RouterDevice>()
+                    com.atlantz.debugassist.net.router.MiWifiClient.deviceList(routerIp, token)
+                }
+            if (routerDevs.isNotEmpty()) {
+                val byIp = HashMap<String, Pair<String, String>>()
+                for (d in routerDevs) {
+                    byIp[d.ip] = Pair(d.mac, com.atlantz.debugassist.net.router.MiWifiClient.typeLabel(d.type))
+                }
+                scanner.enrichWithRouterInfo(byIp)
+            }
         }
     }
 

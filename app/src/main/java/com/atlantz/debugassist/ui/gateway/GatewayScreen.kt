@@ -142,13 +142,22 @@ private fun DeviceCard(device: ScannedDevice) {
                     AssistChip(onClick = {}, label = { Text("${p.label}:${p.port}") })
                 }
             }
-            mac?.let {
-                Text(
-                    "MAC $it",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontFamily = FontFamily.Monospace,
-                    color = MaterialTheme.colorScheme.outline,
-                )
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                mac?.let {
+                    Text(
+                        "MAC $it",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.outline,
+                    )
+                }
+                device.connType?.let {
+                    Text(
+                        it,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.tertiary,
+                    )
+                }
             }
             Text(
                 when {
