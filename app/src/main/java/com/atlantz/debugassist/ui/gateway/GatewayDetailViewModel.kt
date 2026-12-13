@@ -1053,17 +1053,49 @@ class GatewayDetailViewModel(
     }
 
     /** Download the selected log to the phone (SSH cat / PLC telnet base64). */
+    /**
+     * 保存文件到公共 Download/DebugAssist/ 文件夹（新建）。
+     * Android 10+ 走 MediaStore（无需存储权限），旧版本直接写文件。
+     * 返回用户可见的相对路径。
+     */
+    private fun saveToDownloads(fileName: String, source: File): String {
+        val ctx = DebugAssistApp.get()
+        return if (android.os.Build.VERSION.SDK_INT >= 29) {
+            val values = android.content.ContentValues().apply {
+                put(android.provider.MediaStore.Downloads.DISPLAY_NAME, fileName)
+                put(android.provider.MediaStore.Downloads.MIME_TYPE, "application/octet-stream")
+                put(android.provider.MediaStore.Downloads.RELATIVE_PATH, "Download/DebugAssist")
+            }
+            val uri = ctx.contentResolver.insert(
+                android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values
+            ) ?: throw IllegalStateException("无法写入 Download 目录")
+            ctx.contentResolver.openOutputStream(uri)?.use { out ->
+                source.inputStream().use { it.copyTo(out) }
+            }
+            "Download/DebugAssist/$fileName"
+        } else {
+            val dir = java.io.File(
+                android.os.Environment.getExternalStoragePublicDirectory(
+                    android.os.Environment.DIRECTORY_DOWNLOADS
+                ), "DebugAssist"
+            ).apply { mkdirs() }
+            val f = java.io.File(dir, fileName)
+            source.copyTo(f, overwrite = true)
+            f.absolutePath
+        }
+    }
+
     fun downloadRexLog() {
         viewModelScope.launch {
             _logSaving.value = true
             try {
                 val ctx = DebugAssistApp.get()
-                val dir = ctx.getExternalFilesDir("logs") ?: ctx.filesDir
                 val base = _selectedRex.value.substringAfterLast('/')
                 val ts = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).format(java.util.Date())
-                val f = File(dir, "${base}_$ts")
-                gwFetchFile(_selectedRex.value, f)
-                _savedPath.value = "已下载: ${f.absolutePath} (${f.length() / 1024}KB)"
+                val tmp = File(ctx.cacheDir, "dl_${base}_$ts")
+                gwFetchFile(_selectedRex.value, tmp)
+                val saved = saveToDownloads("${base}_$ts", tmp)
+                _savedPath.value = "已下载: $saved (${tmp.length() / 1024}KB)"
             } catch (e: Exception) {
                 _savedPath.value = "下载失败: ${e.message}"
             } finally {
@@ -1175,6 +1207,9 @@ class GatewayDetailViewModel(
                     path == PLC_DEVICES_DB && snap != null && snap.exists() && snap.length() > 0
                 if (!usingSnapshot) {
                     gwFetchFile(path, local)
+                runCatching {
+                    saveToDownloads("remote_" + path.substringAfterLast('/'), local)
+                }
                 }
                 dbHandle?.close()
                 dbHandle = android.database.sqlite.SQLiteDatabase.openDatabase(
