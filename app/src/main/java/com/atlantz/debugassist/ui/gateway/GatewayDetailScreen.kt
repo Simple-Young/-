@@ -185,6 +185,7 @@ private fun IpkTab(vm: GatewayDetailViewModel) {
     val pkgs by vm.ipkPackages.collectAsState()
     val logs by vm.ipkLogs.collectAsState()
     val busy by vm.busy.collectAsState()
+    val ipkRemotePath by vm.ipkRemotePath.collectAsState()
     var pkgInput by rememberSaveable { mutableStateOf("") }
     val context = LocalContext.current
 
@@ -192,12 +193,12 @@ private fun IpkTab(vm: GatewayDetailViewModel) {
         ActivityResultContracts.GetContent()
     ) { uri ->
         if (uri != null) {
-            // Copy into cache then hand the real file to SFTP.
+            // Copy into cache then hand the real file to SCP transfer (step 1).
             val local = java.io.File(context.cacheDir, fileNameOf(uri, context))
             context.contentResolver.openInputStream(uri)?.use { input ->
                 local.outputStream().use { input.copyTo(it) }
             }
-            vm.installPackage(local)
+            vm.transferPackage(local)
         }
     }
 
@@ -210,7 +211,20 @@ private fun IpkTab(vm: GatewayDetailViewModel) {
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = { vm.listInstalledPackages() }, enabled = !busy) { Text("刷新包列表") }
-            Button(onClick = { filePicker.launch("*/*") }, enabled = !busy) { Text("安装本地 IPK") }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Button(onClick = { filePicker.launch("*/*") }, enabled = !busy) { Text("传输 IPK") }
+            Button(
+                onClick = { vm.installTransferredPackage() },
+                enabled = !busy && ipkRemotePath != null,
+            ) { Text("安装") }
+        }
+        if (ipkRemotePath != null) {
+            Text(
+                "已传输：$ipkRemotePath（点「安装」开始安装）",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.outline,
+            )
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(

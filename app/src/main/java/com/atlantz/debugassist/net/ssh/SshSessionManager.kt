@@ -241,50 +241,73 @@ class SshSessionManager {
     /**
      * SCP 推送（sink 协议，需远端有 scp 程序——OpenWrt 的 dropbear 自带）。
      * 二进制安全，比 exec stdin 流式写入可靠。
+     * 带看门狗超时：远端无应答/网络中断时中止，不再无限期挂起；
+     * onProgress(sentBytes, totalBytes) 用于 UI 显示传输进度。
      */
-    suspend fun scpPut(localFile: java.io.File, remotePath: String): Unit =
-        withContext(Dispatchers.IO) {
-            val c = client ?: throw IllegalStateException("SSH 未连接")
-            val s = c.startSession()
-            try {
-                val remoteDir = remotePath.substringBeforeLast('/')
-                val fileName = remotePath.substringAfterLast('/')
-                val cmd = s.exec("scp -qt '$remoteDir'")
-
-                fun readAck() {
-                    val code = cmd.inputStream.read()
-                    if (code == 0) return
-                    val msg = StringBuilder()
-                    while (true) {
-                        val ch = cmd.inputStream.read()
-                        if (ch < 0 || ch == '\n'.code) break
-                        msg.append(ch.toChar())
-                    }
-                    throw IllegalStateException("scp 失败($code): $msg")
-                }
-
-                readAck() // scp -t 初始应答
-                val header = "C0644 ${localFile.length()} $fileName\n"
-                cmd.outputStream.write(header.toByteArray(Charsets.UTF_8))
-                cmd.outputStream.flush()
-                readAck()
-                val buf = ByteArray(32768)
-                localFile.inputStream().use { input ->
-                    while (true) {
-                        val n = input.read(buf)
-                        if (n <= 0) break
-                        cmd.outputStream.write(buf, 0, n)
-                        cmd.outputStream.flush()
-                    }
-                }
-                cmd.outputStream.write(0) // 数据结束标记
-                cmd.outputStream.flush()
-                readAck()
-                cmd.join()
-            } finally {
-                runCatching { s.close() }
+    suspend fun scpPut(
+        localFile: java.io.File,
+        remotePath: String,
+        timeoutMs: Long = 120_000,
+        onProgress: ((Long, Long) -> Unit)? = null,
+    ): Unit = withContext(Dispatchers.IO) {
+        val c = client ?: throw IllegalStateException("SSH 未连接")
+        val s = c.startSession()
+        val timedOut = java.util.concurrent.atomic.AtomicBoolean(false)
+        val watchdog = java.util.Timer(true)
+        watchdog.schedule(object : java.util.TimerTask() {
+            override fun run() {
+                timedOut.set(true)
+                runCatching { s.close() } // 强制中断阻塞中的读写
             }
+        }, timeoutMs)
+        try {
+            val remoteDir = remotePath.substringBeforeLast('/')
+            val fileName = remotePath.substringAfterLast('/')
+            val cmd = s.exec("scp -qt '$remoteDir'")
+
+            fun readAck() {
+                val code = cmd.inputStream.read()
+                if (code == 0) return
+                if (code < 0) throw IllegalStateException("远端 scp 无应答（连接中断或设备无 scp 命令）")
+                val msg = StringBuilder()
+                while (true) {
+                    val ch = cmd.inputStream.read()
+                    if (ch < 0 || ch == '\n'.code) break
+                    msg.append(ch.toChar())
+                }
+                throw IllegalStateException("scp 失败($code): $msg")
+            }
+
+            readAck() // scp -t 初始应答
+            val header = "C0644 ${localFile.length()} $fileName\n"
+            cmd.outputStream.write(header.toByteArray(Charsets.UTF_8))
+            cmd.outputStream.flush()
+            readAck()
+            val buf = ByteArray(32768)
+            var sent = 0L
+            localFile.inputStream().use { input ->
+                while (true) {
+                    val n = input.read(buf)
+                    if (n <= 0) break
+                    cmd.outputStream.write(buf, 0, n)
+                    cmd.outputStream.flush()
+                    sent += n
+                    onProgress?.invoke(sent, localFile.length())
+                }
+            }
+            cmd.outputStream.write(0) // 数据结束标记
+            cmd.outputStream.flush()
+            readAck()
+            cmd.join()
+            if (timedOut.get()) throw IllegalStateException("SCP 传输超时（${timeoutMs / 1000}s），已中止")
+        } catch (e: Exception) {
+            if (timedOut.get()) throw IllegalStateException("SCP 传输超时（${timeoutMs / 1000}s），已中止")
+            throw e
+        } finally {
+            watchdog.cancel()
+            runCatching { s.close() }
         }
+    }
 
     /** Fetch a remote file's content over exec `cat` (no SFTP needed). */
     suspend fun fetchFile(remotePath: String, localFile: java.io.File): String =

@@ -859,24 +859,60 @@ class GatewayDetailViewModel(
         }
     }
 
-    fun installPackage(localFile: File) {
+    /** 最近一次成功传输到网关的 IPK 远端路径（null = 尚未传输）。 */
+    private val _ipkRemotePath = MutableStateFlow<String?>(null)
+    val ipkRemotePath: StateFlow<String?> = _ipkRemotePath
+
+    /** 第一步：仅 SCP 传输 IPK 到网关 /root/，校验大小后即完成，不安装。 */
+    fun transferPackage(localFile: File) {
         viewModelScope.launch {
             _busy.value = true
             try {
-                // 推送到 /root 目录再安装（SCP 二进制安全传输）
                 val remotePath = "/root/${localFile.name}"
                 ipkLog("SCP 传输 ${localFile.name} (${localFile.length() / 1024}KB) 到 $remotePath ...")
-                ssh.scpPut(localFile, remotePath)
+                var lastPct = 0
+                ssh.scpPut(localFile, remotePath, onProgress = { sent, total ->
+                    val pct = ((sent * 100) / total.coerceAtLeast(1)).toInt()
+                    if (pct / 25 > lastPct / 25) {
+                        lastPct = pct
+                        ipkLog("传输中 $pct%（$sent / $total 字节）")
+                    }
+                })
                 // 校验远端大小
                 val remoteSize = ssh.execCmd("wc -c < '$remotePath' 2>/dev/null").trim().toLongOrNull() ?: -1L
                 if (remoteSize != localFile.length()) {
                     throw IllegalStateException("传输不完整（远端 $remoteSize / 本地 ${localFile.length()} 字节）")
                 }
-                ipkLog("传输完成，校验通过，执行 opkg install $remotePath ...")
-                // 清理段错误残留的 opkg 锁
+                _ipkRemotePath.value = remotePath
+                ipkLog("传输完成，校验通过（$remotePath）。点「安装」执行 opkg install。")
+            } catch (e: Exception) {
+                ipkLog("传输失败: ${e.message}")
+            } finally {
+                _busy.value = false
+            }
+        }
+    }
+
+    /** 第二步：对已传输的 IPK 执行 opkg install（先清 opkg 残留锁）。 */
+    fun installTransferredPackage() {
+        val remotePath = _ipkRemotePath.value
+        if (remotePath == null) {
+            ipkLog("尚未传输 IPK，请先点「传输 IPK」")
+            return
+        }
+        viewModelScope.launch {
+            _busy.value = true
+            try {
+                ipkLog("执行 opkg install $remotePath ...")
                 ssh.execCmd("rm -f /var/lock/opkg.lock")
                 val out = ssh.execCmd("opkg install $remotePath").trim()
                 ipkLog(out.ifBlank { "opkg install 完成" })
+                // 安装成功后删除网关上的 ipk 文件（腾空间、避免残留）
+                val del = ssh.execCmd("rm -f '$remotePath' && echo DELETED").trim()
+                if (del.contains("DELETED")) {
+                    ipkLog("已删除网关上的 $remotePath")
+                    _ipkRemotePath.value = null
+                }
             } catch (e: Exception) {
                 ipkLog("安装失败: ${e.message}")
             } finally {
