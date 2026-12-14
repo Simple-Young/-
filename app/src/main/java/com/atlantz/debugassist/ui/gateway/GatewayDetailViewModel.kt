@@ -1141,6 +1141,40 @@ class GatewayDetailViewModel(
         }
     }
 
+    /** 一次下载全部 rex 日志到 Download/DebugAssist。 */
+    fun downloadAllRexLogs() {
+        viewModelScope.launch {
+            _logSaving.value = true
+            try {
+                val files = _rexFiles.value
+                if (files.isEmpty()) {
+                    _savedPath.value = "（无日志文件，先点「刷新」）"
+                    return@launch
+                }
+                val ctx = DebugAssistApp.get()
+                val ts = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).format(java.util.Date())
+                var ok = 0
+                var lastSaved: String? = null
+                for (f in files) {
+                    val base = f.path.substringAfterLast('/')
+                    try {
+                        val tmp = File(ctx.cacheDir, "dl_${base}_$ts")
+                        gwFetchFile(f.path, tmp)
+                        lastSaved = saveToDownloads("${base}_$ts", tmp)
+                        tmp.delete()
+                        ok++
+                    } catch (e: Exception) {
+                        _savedPath.value = "下载 ${base} 失败: ${e.message}（已下 $ok/${files.size}）"
+                    }
+                }
+                _savedPath.value = if (ok > 0) "已下载 $ok/${files.size} 个日志，最后: $lastSaved"
+                else "全部下载失败"
+            } finally {
+                _logSaving.value = false
+            }
+        }
+    }
+
     /**
      * Restart the zigbee service to capture its most complete startup logs.
      * WARNING: this resets the gateway's MQTT connection info — confirm first.

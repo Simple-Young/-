@@ -364,6 +364,9 @@ private fun LogTab(vm: GatewayDetailViewModel) {
                     Button(onClick = { vm.downloadRexLog() }, enabled = !saving) {
                         Text(if (saving) "下载中..." else "下载")
                     }
+                    Button(onClick = { vm.downloadAllRexLogs() }, enabled = !saving && rexFiles.isNotEmpty()) {
+                        Text(if (saving) "下载中..." else "全部下载")
+                    }
                 }
             } else {
                 // Startup logs: restart zigbee service — destructive confirmation
@@ -385,13 +388,6 @@ private fun LogTab(vm: GatewayDetailViewModel) {
                 Text(it, style = MaterialTheme.typography.labelSmall)
             }
         }
-        TerminalView(
-            lines = lines,
-            inputEnabled = false,
-            placeholder = "（日志输出区）",
-            onSend = {},
-            modifier = Modifier,
-        )
     }
 
     if (showRestartConfirm) {
@@ -424,6 +420,7 @@ private fun WebTab(vm: GatewayDetailViewModel) {
     val models by registry.models.collectAsState()
     val versions by registry.versions.collectAsState()
     var otaTarget by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<OtaTarget?>(null) }
+    var showPairingDialog by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     val gatewayMacZ = clientIds[vm.ip] ?: ""
 
     androidx.compose.runtime.LaunchedEffect(Unit) { vm.fetchOverview() }
@@ -450,6 +447,28 @@ private fun WebTab(vm: GatewayDetailViewModel) {
             .padding(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        // 8080 HTTP 配网确认弹窗（最新状态显示在配网按钮下方卡片里）
+        if (showPairingDialog) {
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { showPairingDialog = false },
+                title = { Text("8080 HTTP 配网") },
+                text = {
+                    Text(
+                        "通过网关 Web API 开启子设备组网窗口（${vm.pairingSeconds.value} 秒）。\n" +
+                            "开启后将子设备进入配对模式即可入网。"
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        showPairingDialog = false
+                        vm.startPairingHttp()
+                    }) { Text("开启组网") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showPairingDialog = false }) { Text("取消") }
+                },
+            )
+        }
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
                     androidx.compose.foundation.layout.FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -503,9 +522,17 @@ private fun WebTab(vm: GatewayDetailViewModel) {
                                     defaultType = "app",
                                 )
                             }) { Text("网关固件升级") }
-                            OutlinedButton(onClick = { vm.startPairingHttp() }) {
+                            OutlinedButton(onClick = { showPairingDialog = true }) {
                                 Text("8080 HTTP 配网")
                             }
+                        }
+                        // 最新配网状态（弹窗确认后这里显示结果）
+                        vm.pairingLogs.collectAsState().value.lastOrNull()?.let {
+                            Text(
+                                "[${it.time}] ${it.message}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.outline,
+                            )
                         }
                     }
                 }
