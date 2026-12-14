@@ -39,6 +39,7 @@ private data class UpdateInfo(
     val versionName: String,
     val apkUrl: String,
     val notes: String,
+    val commit: String,
 )
 
 /** 关于页：应用版本信息 + 检查更新（拉取远端版本清单，可选下载 APK）。 */
@@ -87,12 +88,15 @@ fun AboutScreen() {
                         versionName = j.optString("versionName"),
                         apkUrl = j.optString("apkUrl"),
                         notes = j.optString("notes"),
+                        commit = j.optString("commit"),
                     )
                 }
                 updateUrl.let { scope.launch { settings.setUpdateUrl(it.trim()) } }
                 if (info.versionName.isBlank() || info.apkUrl.isBlank()) {
                     status = "清单格式错误（需要 versionName/apkUrl 字段）"
-                } else if (info.versionName == versionName) {
+                } else if (info.versionName == versionName &&
+                    (info.commit.isBlank() || info.commit == com.atlantz.debugassist.BuildConfig.GIT_HASH)
+                ) {
                     updateInfo = null
                     status = "已是最新版本（$versionName）"
                 } else {
@@ -135,6 +139,7 @@ fun AboutScreen() {
                 Text("调试助手", style = MaterialTheme.typography.titleMedium)
                 InfoLine("版本", versionName)
                 InfoLine("版本号", versionCode)
+                InfoLine("Commit", com.atlantz.debugassist.BuildConfig.GIT_HASH)
                 InfoLine("用途", "现场网关调试工具（SSH/Telnet/TFTP/HTTP/MQTT）")
             }
         }
@@ -169,7 +174,8 @@ fun AboutScreen() {
             title = { Text("发现新版本 ${info.versionName}") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("当前版本：$versionName")
+                    Text("当前版本：$versionName（${com.atlantz.debugassist.BuildConfig.GIT_HASH}）")
+                    if (info.commit.isNotBlank()) Text("新版本 Commit：${info.commit}")
                     if (info.notes.isNotBlank()) Text("更新说明：${info.notes}")
                 }
             },

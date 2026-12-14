@@ -1,3 +1,4 @@
+import java.io.ByteArrayOutputStream
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -14,6 +15,17 @@ android {
         targetSdk = 34
         versionCode = 2
         versionName = "0.2.0"
+
+        // 构建时写入 git commit 短哈希（关于页显示 + 检查更新比对）
+        val gitHash = try {
+            val out = ByteArrayOutputStream()
+            exec {
+                commandLine("git", "rev-parse", "--short", "HEAD")
+                standardOutput = out
+            }
+            out.toString().trim()
+        } catch (e: Exception) { "unknown" }
+        buildConfigField("String", "GIT_HASH", "\"$gitHash\"")
     }
 
     buildTypes {
@@ -39,6 +51,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     packaging {
