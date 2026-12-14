@@ -212,7 +212,11 @@ private fun IpkTab(vm: GatewayDetailViewModel) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = { vm.listInstalledPackages() }, enabled = !busy) { Text("刷新包列表") }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+                    androidx.compose.foundation.layout.FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
             Button(onClick = { filePicker.launch("*/*") }, enabled = !busy) { Text("传输 IPK") }
             Button(
                 onClick = { vm.installTransferredPackage() },
@@ -310,7 +314,11 @@ private fun LogTab(vm: GatewayDetailViewModel) {
     Column(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             // Mode switch
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+                    androidx.compose.foundation.layout.FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
                 androidx.compose.material3.FilterChip(
                     selected = mode == GatewayDetailViewModel.LogMode.REX,
                     onClick = { vm.setLogMode(GatewayDetailViewModel.LogMode.REX) },
@@ -443,7 +451,11 @@ private fun WebTab(vm: GatewayDetailViewModel) {
             .padding(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+                    androidx.compose.foundation.layout.FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
             Text(
                 "http://${vm.ip}:${vm.httpPort()}",
                 style = MaterialTheme.typography.labelMedium,
@@ -695,7 +707,11 @@ private fun WebTab(vm: GatewayDetailViewModel) {
                     }
                 }
                 if (sources.isNotEmpty()) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+                    androidx.compose.foundation.layout.FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
                         androidx.compose.material3.FilterChip(
                             selected = logFilter.isNullOrBlank(),
                             onClick = { vm.setLogSourceFilter(null) },
@@ -1020,7 +1036,11 @@ private fun PlcInfoTab(vm: GatewayDetailViewModel) {
             .padding(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+                    androidx.compose.foundation.layout.FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
             Text("网关信息", style = MaterialTheme.typography.titleMedium)
             OutlinedButton(onClick = { vm.loadPlcGatewayInfo(force = true) }, enabled = !loading) {
                 Text(if (loading) "加载中..." else "刷新")
@@ -1174,7 +1194,11 @@ private fun MqttRedirectCard(vm: GatewayDetailViewModel) {
                     "业务 topic：rexense/zhiju_gateway_rg002/00301BBA02DB/{command/ack,command/down,message/up,ota/ack}",
                 style = MaterialTheme.typography.labelSmall,
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+                    androidx.compose.foundation.layout.FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
                 Button(onClick = { showConfirm = true }, enabled = !busy) {
                     Text(if (busy) "处理中..." else "一键配置到 App MQTT")
                 }
@@ -1243,7 +1267,11 @@ private fun PairingTab(vm: GatewayDetailViewModel) {
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("组网方式", style = MaterialTheme.typography.titleSmall)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+                    androidx.compose.foundation.layout.FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
                     listOf("zigbee" to "ZigBee", "bluetooth" to "蓝牙", "zwave" to "Z-Wave", "plc" to "PLC")
                         .forEach { (code, label) ->
                             androidx.compose.material3.FilterChip(

@@ -215,7 +215,11 @@ fun OtaUpgradeDialog(
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+                androidx.compose.foundation.layout.FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
                     Text("通道：", style = MaterialTheme.typography.titleSmall,
                         modifier = Modifier.padding(top = 8.dp))
                     FilterChip(selected = channel == "local", onClick = { channel = "local" },

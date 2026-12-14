@@ -150,7 +150,11 @@ private fun DeviceCard(device: ScannedDevice, onRouterList: () -> Unit = {}) {
                     color = MaterialTheme.colorScheme.primary,
                 )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+            androidx.compose.foundation.layout.FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
                 device.openPorts.forEach { p ->
                     AssistChip(onClick = {}, label = { Text("${p.label}:${p.port}") })
                 }
