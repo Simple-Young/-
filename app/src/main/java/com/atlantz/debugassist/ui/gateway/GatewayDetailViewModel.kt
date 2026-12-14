@@ -729,6 +729,8 @@ class GatewayDetailViewModel(
                 val pkgs = out.lineSequence()
                     .map { it.trim() }
                     .filter { it.isNotBlank() && it.contains(' ') }
+                    // 只显示业务包（zigbee_bridge 系列），系统包不展示
+                    .filter { it.startsWith("zigbee_bridge") }
                     .map { line ->
                         val parts = line.split(" - ", limit = 2)
                         if (parts.size == 2) IpkPackage(parts[0].trim(), parts[1].trim())
