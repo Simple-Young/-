@@ -356,8 +356,8 @@ class GatewayDetailViewModel(
                     val cred = settings.deviceCred(ip).first()
                         ?: SettingsRepository.DeviceCred(ip, defaultUser(), defaultPassword())
 
-                    // 登录一次 → 单条组合命令：网关侧把文本/info 合并成一个文件（带标记分隔），
-                    // 数据库单独一个文件，共 2 次 TFTP 推送
+                    // 登录一次 → 单条组合命令：只拉合并文本（带标记分隔）。
+                    // 数据库延后：点「数据库」Tab 时才拉（gwFetchFile），子设备列表随之更新
                     val combined = "{ " +
                         "echo ===VER===; grep -aom1 'LME_V[0-9.]*' /customer/jinyun/plcp_run 2>/dev/null; " +
                         "echo ===MQTT===; cat /customer/jinyun/mqtt.info 2>/dev/null; " +
@@ -365,16 +365,14 @@ class GatewayDetailViewModel(
                         "echo ===WIFI===; grep -E 'ssid=' /customer/jinyun/wifi/wpa_supplicant.conf 2>/dev/null; " +
                         "echo ===IF===; ifconfig wlan0 2>/dev/null; ifconfig eth0 2>/dev/null; " +
                         "} > /tmp/gw_info.txt 2>/dev/null; " +
-                        "cp $PLC_DEVICES_DB /tmp/gw_snap.db 2>/dev/null; " +
-                        "tftp -b 4096 -p -l /tmp/gw_info.txt $phoneIp $tftpPort; " +
-                        "tftp -b 4096 -p -l /tmp/gw_snap.db $phoneIp $tftpPort"
+                        "tftp -b 4096 -p -l /tmp/gw_info.txt $phoneIp $tftpPort"
                     val all = com.atlantz.debugassist.net.telnet.TelnetSessionManager.oneShotBatch(
                         ip, telnetPort(), cred.user, cred.password, listOf(combined),
                         collectMs = 15000,
                     ) ?: throw IllegalStateException("Telnet 会话失败")
 
-                    // 等待文件到齐（2 个文件：合并文本 + 数据库快照）
-                    val expectNames = listOf("gw_info.txt", "gw_snap.db")
+                    // 等待文本文件到达
+                    val expectNames = listOf("gw_info.txt")
                     val deadline = System.currentTimeMillis() + 25_000
                     while (System.currentTimeMillis() < deadline) {
                         val got = expectNames.count {
@@ -411,14 +409,6 @@ class GatewayDetailViewModel(
                     val wifiMac = Regex("wlan0[\\s\\S]*?HWaddr ([0-9A-F:]+)").find(ifRaw)?.groupValues?.get(1) ?: ""
                     val ethIp = Regex("eth0[\\s\\S]*?inet addr:([0-9.]+)").find(ifRaw)?.groupValues?.get(1) ?: ""
                     val ethMac = Regex("eth0[\\s\\S]*?HWaddr ([0-9A-F:]+)").find(ifRaw)?.groupValues?.get(1) ?: ""
-
-                    // 数据库快照 → 子设备（并登记给数据库 Tab 复用，避免重复下载）
-                    val snap = File(recvDir, "gw_snap.db")
-                    if (snap.exists() && snap.length() > 0) {
-                        enrichPlcDevicesFromDb(snap)
-                        plcDbSnapshot = snap
-                        com.atlantz.debugassist.net.gateway.GatewayInfoCache.plcDevices = _plcDevices.value
-                    }
 
                     // 文件没到（差网络 TFTP 丢包）→ 自动重试一次
                     if (infoRaw.isBlank() && allowRetry) {
@@ -1280,6 +1270,7 @@ class GatewayDetailViewModel(
                 // 缓存已有且非强制 → 直接打开，不重复下载
                 if (local.exists() && local.length() > 0 && !force) {
                     openDbFile(local, path)
+                    syncPlcDevicesFromDb(path, local)
                     return@launch
                 }
                 // 网关信息页已拉过快照且目标一致（PLC 的 lme_devices.db）→ 直接复用，不重复下载
@@ -1293,6 +1284,7 @@ class GatewayDetailViewModel(
                 }
                 runCatching { saveToDownloads(path.substringAfterLast('/'), local) }
                 openDbFile(local, path)
+                syncPlcDevicesFromDb(path, local)
                 _dbOpenFile.value = path
                 val tables = mutableListOf<DbTable>()
                 dbHandle?.rawQuery(
@@ -1318,6 +1310,15 @@ class GatewayDetailViewModel(
                 _dbBusy.value = false
             }
         }
+    }
+
+    /** PLC：数据库拉到后同步更新子设备列表（文本信息阶段不拉库，点数据库时才拉）。 */
+    private suspend fun syncPlcDevicesFromDb(path: String, local: File) {
+        if (type != GwType.PLC || path != PLC_DEVICES_DB) return
+        if (!local.exists() || local.length() <= 0) return
+        plcDbSnapshot = local
+        enrichPlcDevicesFromDb(local)
+        com.atlantz.debugassist.net.gateway.GatewayInfoCache.plcDevices = _plcDevices.value
     }
 
     /** Browse a table (first 200 rows). */

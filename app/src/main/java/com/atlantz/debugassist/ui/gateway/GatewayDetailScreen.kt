@@ -1075,6 +1075,13 @@ private fun PlcInfoTab(vm: GatewayDetailViewModel) {
             }
 
             Text("子设备 (${devices.size})", style = MaterialTheme.typography.titleSmall)
+            if (devices.isEmpty()) {
+                Text(
+                    "子设备列表随「数据库」拉取更新：到数据库 Tab 点 lme_devices.db（或重新下载）后显示",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.outline,
+                )
+            }
             devices.chunked(2).forEach { rowDevices ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
