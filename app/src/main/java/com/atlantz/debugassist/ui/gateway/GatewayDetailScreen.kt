@@ -1270,19 +1270,26 @@ private fun AcGatewayControlDialog(
                     fontFamily = FontFamily.Monospace,
                     color = MaterialTheme.colorScheme.outline,
                 )
-                if (busy) {
+                // 首次加载才显示加载圈；下发时保持内容不动（只禁用选项），避免弹窗闪烁
+                if (busy && values.isEmpty()) {
                     androidx.compose.foundation.layout.Box(
                         modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         androidx.compose.material3.CircularProgressIndicator()
                     }
-                } else {
+                }
+                if (!busy || values.isNotEmpty()) {
+                    if (busy) {
+                        androidx.compose.material3.LinearProgressIndicator(
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
                     // 通道选择
                     Text(
-                    "选择通道（${activeChannels.size} 台）",
-                    style = MaterialTheme.typography.titleSmall,
-                )
+                        "选择通道（${activeChannels.size} 台）",
+                        style = MaterialTheme.typography.titleSmall,
+                    )
                     @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
                     androidx.compose.foundation.layout.FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
