@@ -28,6 +28,15 @@ object GatewaySessionRegistry {
     private val _sessions = MutableStateFlow<List<Entry>>(emptyList())
     val sessions: StateFlow<List<Entry>> = _sessions
 
+    /** 当前网关（底部「已连接网关」Tab 直接显示其详情页；侧边栏点击时切换）。 */
+    private val _currentIp = MutableStateFlow<String?>(null)
+    val currentIp: StateFlow<String?> = _currentIp
+
+    fun setCurrent(ip: String, type: GwType) {
+        _currentIp.value = ip
+        getOrCreate(ip, type)
+    }
+
     /** 各网关已知 clientId（deviceId），侧边栏展示用。 */
     private val _clientIds = MutableStateFlow<Map<String, String>>(emptyMap())
     val clientIds: StateFlow<Map<String, String>> = _clientIds
@@ -100,6 +109,7 @@ object DeviceConnector {
 
     fun connect(ip: String, type: GwType) {
         val entry = GatewaySessionRegistry.getOrCreate(ip, type)
+        GatewaySessionRegistry.setCurrent(ip, type)
         val connected = entry.ssh.state.value == com.atlantz.debugassist.net.ssh.SshState.CONNECTED ||
             entry.telnet.state.value == com.atlantz.debugassist.net.telnet.TelnetState.CONNECTED
         val connecting = entry.ssh.state.value == com.atlantz.debugassist.net.ssh.SshState.CONNECTING ||

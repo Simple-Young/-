@@ -85,21 +85,18 @@ fun AppScaffold() {
         drawerContent = {
             ModalDrawerSheet {
                 GatewayDrawer(
-                    onNavigateDest = { dest ->
+                    onOpenGateway = { ip, type ->
                         scope.launch { drawerState.close() }
-                        if (dest == Dest.GATEWAY) {
-                            navController.popBackStack(Dest.GATEWAY.route, inclusive = false, saveState = true)
-                        } else {
-                            navController.navigate(dest.route) {
+                        GatewaySessionRegistry.setCurrent(ip, type)
+                        // 跳到底部「已连接网关」Tab（其内部直接渲染详情页）
+                        navController.popBackStack(Dest.GATEWAYS.route, inclusive = false, saveState = true)
+                        if (navController.currentDestination?.route != Dest.GATEWAYS.route) {
+                            navController.navigate(Dest.GATEWAYS.route) {
                                 popUpTo(navController.graph.findStartDestination().id) { saveState = true }
                                 launchSingleTop = true
                                 restoreState = true
                             }
                         }
-                    },
-                    onOpenGateway = { ip, type ->
-                        scope.launch { drawerState.close() }
-                        navController.navigate("gateway_detail?ip=$ip&type=$type")
                     },
                 )
             }
@@ -195,17 +192,7 @@ fun AppScaffold() {
                 )
             }
             composable(Dest.GATEWAYS.route) {
-                GatewaysScreen(onOpenGateway = { ip, type ->
-                    // 已在该详情页 → 先弹栈再重新进入（刷新详情页）
-                    if (currentDestination?.route == "gateway_detail?ip={ip}&type={type}" &&
-                        backStackEntry?.arguments?.getString("ip") == ip
-                    ) {
-                        navController.popBackStack(Dest.GATEWAYS.route, inclusive = false)
-                    }
-                    navController.navigate("gateway_detail?ip=$ip&type=${type.name}") {
-                        launchSingleTop = true
-                    }
-                })
+                GatewaysScreen()
             }
             composable(Dest.MQTT.route) { MqttClientScreen() }
             composable(Dest.ABOUT.route) { com.atlantz.debugassist.ui.about.AboutScreen() }
@@ -244,7 +231,6 @@ fun AppScaffold() {
 /** 侧边栏：主页面快捷入口 + 所有网关会话（跨页面保持连接）。 */
 @Composable
 private fun GatewayDrawer(
-    onNavigateDest: (Dest) -> Unit,
     onOpenGateway: (String, GwType) -> Unit,
 ) {
     val sessions by GatewaySessionRegistry.sessions.collectAsState()
@@ -253,20 +239,6 @@ private fun GatewayDrawer(
     val scope = rememberCoroutineScope()
 
     LazyColumn(modifier = Modifier.padding(8.dp)) {
-        items(Dest.entries.toList()) { dest ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onNavigateDest(dest) }
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(dest.icon, contentDescription = dest.label, modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(12.dp))
-                Text(dest.label, style = MaterialTheme.typography.bodyMedium)
-            }
-        }
-
         item {
             Text(
                 "已连接网关 (${sessions.size})",
