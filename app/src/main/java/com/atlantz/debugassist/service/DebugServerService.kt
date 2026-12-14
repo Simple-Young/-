@@ -11,14 +11,13 @@ import androidx.core.app.NotificationCompat
 import com.atlantz.debugassist.DebugAssistApp
 import com.atlantz.debugassist.MainActivity
 import com.atlantz.debugassist.R
-import com.atlantz.debugassist.net.broker.BrokerManager
 import com.atlantz.debugassist.net.http.FileServerHttpd
 import com.atlantz.debugassist.net.tftp.SimpleTftpServer
 import java.io.File
 
 /**
  * Foreground service (dataSync) hosting the long-running debug servers:
- * TFTP, HTTP file server, and the Moquette MQTT broker.
+ * TFTP and HTTP file server.
  *
  * The actual server instances live in the singleton ServerRegistry so the UI
  * can observe their logs/state even across service restarts.
@@ -26,7 +25,6 @@ import java.io.File
 object ServerRegistry {
     var tftpServer: SimpleTftpServer? = null
     var httpServer: FileServerHttpd? = null
-    val broker = BrokerManager()
 }
 
 class DebugServerService : Service() {
@@ -63,7 +61,6 @@ class DebugServerService : Service() {
         val running = buildList {
             if (registry.tftpServer?.isRunning == true) add("TFTP")
             if (registry.httpServer != null) add("HTTP")
-            if (registry.broker.state.value == com.atlantz.debugassist.net.broker.BrokerState.RUNNING) add("MQTT")
         }
         val text = if (running.isEmpty()) "调试服务运行中" else "运行中: " + running.joinToString(" / ")
 

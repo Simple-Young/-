@@ -50,7 +50,6 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.atlantz.debugassist.net.gateway.GatewaySessionRegistry
 import com.atlantz.debugassist.net.scan.GwType
-import com.atlantz.debugassist.ui.broker.BrokerScreen
 import com.atlantz.debugassist.ui.files.FilesScreen
 import com.atlantz.debugassist.ui.gateway.GatewayDetailScreen
 import com.atlantz.debugassist.ui.gateway.GatewayScreen

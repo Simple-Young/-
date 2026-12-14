@@ -23,11 +23,6 @@ object GatewaySessionRegistry {
         val ssh: SshSessionManager,
         val telnet: TelnetSessionManager,
         val createdAt: Long,
-        /** 劫持到 App broker（由网关详情页注册；页面销毁后闭包仍可用）。 */
-        var applyHijack: (suspend () -> String)? = null,
-        var restoreHijack: (suspend () -> String)? = null,
-        /** 路由器劫持模式下：不改网关配置，仅重启网关服务使其重新解析/重连。 */
-        var restartService: (suspend () -> String)? = null,
     )
 
     private val _sessions = MutableStateFlow<List<Entry>>(emptyList())
@@ -203,36 +198,6 @@ object MqttBrokerRegistry {
                 else -> Broker(d.ip, label = "MQTT 设备")
             }
         }
-        _brokers.value = (found + Broker("127.0.0.1", label = "App 本地 broker"))
-            .sortedByDescending { it.preferred }
+        _brokers.value = found.sortedByDescending { it.preferred }
     }
-}
-
-/**
- * 网关 MQTT 劫持（重定向到 App 内嵌 broker）状态注册表。
- * 在「MQTT 服务端」页集中展示所有被劫持的网关并可一键恢复。
- */
-object MqttHijackRegistry {
-
-    class Record(
-        val ip: String,
-        val type: GwType,
-        val target: String,
-        val time: String,
-        val restore: suspend () -> String,
-    )
-
-    private val _hijacked = MutableStateFlow<List<Record>>(emptyList())
-    val hijacked: StateFlow<List<Record>> = _hijacked
-
-    fun mark(ip: String, type: GwType, target: String, restore: suspend () -> String) {
-        val ts = SimpleDateFormat("MM-dd HH:mm", Locale.US).format(Date())
-        _hijacked.value = _hijacked.value.filter { it.ip != ip } + Record(ip, type, target, ts, restore)
-    }
-
-    fun unmark(ip: String) {
-        _hijacked.value = _hijacked.value.filter { it.ip != ip }
-    }
-
-    fun isHijacked(ip: String): Boolean = _hijacked.value.any { it.ip == ip }
 }

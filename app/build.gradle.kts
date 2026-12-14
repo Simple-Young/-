@@ -96,18 +96,8 @@ dependencies {
     // HTTP server
     implementation(libs.nanohttpd)
 
-    // MQTT client + broker
+    // MQTT client
     implementation(libs.paho.mqtt)
-    implementation(libs.moquette.broker) {
-        // Moquette drags in extra slf4j bindings that clash with slf4j-android
-        // (duplicate org.slf4j.impl.Static*Binder). We want exactly one binding.
-        exclude(group = "org.slf4j", module = "slf4j-reload4j")
-        exclude(group = "org.slf4j", module = "slf4j-log4j12")
-        exclude(group = "org.slf4j", module = "slf4j-simple")
-        exclude(group = "org.slf4j", module = "logback-classic")
-        exclude(group = "ch.qos.reload4j", module = "reload4j")
-        exclude(group = "log4j", module = "log4j")
-    }
 
     // Logging (must be the only slf4j binding in the dependency tree)
     implementation(libs.slf4j.android)

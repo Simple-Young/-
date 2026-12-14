@@ -71,7 +71,7 @@ fun GatewayDetailScreen(
         val zigbeeTabs = listOf("终端", "IPK 管理", "日志", "网关信息", "数据库")
         when (type) {
             GwType.ZIGBEE -> zigbeeTabs
-            GwType.PLC -> listOf("网关信息", "终端", "日志", "数据库", "配网", "MQTT")
+            GwType.PLC -> listOf("网关信息", "终端", "日志", "数据库")
             GwType.GENERIC -> buildList {
                 add("终端")
                 if (openwrtDetected) add("IPK 管理")
@@ -117,8 +117,6 @@ fun GatewayDetailScreen(
                 tabName == "Web" || (tabName == "网关信息" && vm.type != com.atlantz.debugassist.net.scan.GwType.PLC) -> WebTab(vm)
                 tabName == "网关信息" -> PlcInfoTab(vm)
                 tabName == "数据库" -> DatabaseTab(vm)
-                tabName == "配网" -> PairingTab(vm)
-                tabName == "MQTT" -> MqttTab(vm)
             }
     }
 }
@@ -489,21 +487,26 @@ private fun WebTab(vm: GatewayDetailViewModel) {
                     InfoLine("固件版本", o.version)
                     InfoLine("设备总数", "${o.deviceTotal}（在线 ${o.devices.count { it.online }}）")
                     if (gatewayMacZ.isNotBlank()) {
-                        OutlinedButton(onClick = {
-                            // MQTT 层 model 用注册表登记值（rg002），productKey 可能是 R101Gateway 不能用于 topic
-                            val mqttModel = models[vm.ip] ?: "zhiju.gateway.rg002"
-                            otaTarget = OtaTarget(
-                                targetMac = gatewayMacZ,
-                                targetModel = mqttModel,
-                                parentMac = "",
-                                gatewayMac = gatewayMacZ,
-                                gatewayModel = mqttModel,
-                                vendor = "rexense",
-                                zigbeeProto = true,
-                                defaultVersion = versions[vm.ip] ?: o.version,
-                                defaultType = "app",
-                            )
-                        }) { Text("网关固件升级") }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = {
+                                // MQTT 层 model 用注册表登记值（rg002），productKey 可能是 R101Gateway 不能用于 topic
+                                val mqttModel = models[vm.ip] ?: "zhiju.gateway.rg002"
+                                otaTarget = OtaTarget(
+                                    targetMac = gatewayMacZ,
+                                    targetModel = mqttModel,
+                                    parentMac = "",
+                                    gatewayMac = gatewayMacZ,
+                                    gatewayModel = mqttModel,
+                                    vendor = "rexense",
+                                    zigbeeProto = true,
+                                    defaultVersion = versions[vm.ip] ?: o.version,
+                                    defaultType = "app",
+                                )
+                            }) { Text("网关固件升级") }
+                            OutlinedButton(onClick = { vm.startPairingHttp() }) {
+                                Text("8080 HTTP 配网")
+                            }
+                        }
                     }
                 }
             }
@@ -764,76 +767,10 @@ private fun WebTab(vm: GatewayDetailViewModel) {
             }
         }
 
-        // 配网（原「配网」Tab 移入网关信息页）
-        ZigbeePairingCard(vm)
-        // MQTT 劫持（原「MQTT」Tab 移入网关信息页）
-        MqttRedirectCard(vm)
     }
 }
 
 /** 配网卡（zigbee 网关信息页内嵌）：组网方式 + 时长 + 8080 HTTP 开启组网窗口。 */
-@Composable
-private fun ZigbeePairingCard(vm: GatewayDetailViewModel) {
-    val method by vm.pairingMethod.collectAsState()
-    val seconds by vm.pairingSeconds.collectAsState()
-    val logs by vm.pairingLogs.collectAsState()
-    var secondsInput by rememberSaveable { mutableStateOf("60") }
-
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("子设备配网", style = MaterialTheme.typography.titleSmall)
-            Text(
-                "开启网关组网窗口后，将子设备进入配对模式即可入网。",
-                style = MaterialTheme.typography.bodySmall,
-            )
-            @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
-            androidx.compose.foundation.layout.FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                listOf("zigbee" to "ZigBee", "bluetooth" to "蓝牙", "zwave" to "Z-Wave", "plc" to "PLC")
-                    .forEach { (code, label) ->
-                        androidx.compose.material3.FilterChip(
-                            selected = method == code,
-                            onClick = { vm.setPairingMethod(code) },
-                            label = { Text(label) },
-                        )
-                    }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
-                    value = secondsInput,
-                    onValueChange = { v ->
-                        secondsInput = v.filter { it.isDigit() }
-                        v.toIntOrNull()?.let { vm.setPairingSeconds(it) }
-                    },
-                    label = { Text("组网时长(秒)") },
-                    modifier = Modifier.weight(1f),
-                    singleLine = true,
-                )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { vm.startPairingHttp() }) { Text("通过 8080 HTTP 配网") }
-            }
-            if (logs.isNotEmpty()) {
-                Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    logs.takeLast(12).forEach { l ->
-                        Text(
-                            "[${l.time}] ${l.message}",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontFamily = FontFamily.Monospace,
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-private fun formatLogTime(ms: Long): String =
-    if (ms <= 0) "?" else java.text.SimpleDateFormat(
-        "MM-dd HH:mm:ss", java.util.Locale.US
-    ).format(java.util.Date(ms))
 
 @Composable
 private fun InfoLine(label: String, value: String) {
@@ -990,76 +927,6 @@ private fun DatabaseTab(vm: GatewayDetailViewModel) {
 
 // ---------------- MQTT 组网 ----------------
 
-@Composable
-private fun MqttPairingCard(vm: GatewayDetailViewModel) {
-    val windowUntil by vm.pairingWindowUntil.collectAsState()
-    val joinDevices by vm.joinDevices.collectAsState()
-    val upLog by vm.pairingUpLog.collectAsState()
-
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("MQTT 组网（本地服务端下发）", style = MaterialTheme.typography.titleSmall)
-                val now = remember { System.currentTimeMillis() }
-                if (windowUntil > now) {
-                    Text(
-                        "窗口开启中",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                }
-            }
-            Text(
-                "通过本 App 的 MQTT 服务端向网关下发组网命令（command/down），" +
-                    "并监听网关上报（message/up）展示新入网设备。需网关已重定向到 App MQTT。",
-                style = MaterialTheme.typography.labelSmall,
-            )
-            Button(onClick = { vm.startPairingViaLocalMqtt() }) { Text("发送 MQTT 组网命令") }
-
-            if (joinDevices.isNotEmpty()) {
-                Text("组网成功设备 (${joinDevices.size})", style = MaterialTheme.typography.titleSmall)
-                joinDevices.forEach { d ->
-                    Card(modifier = Modifier.fillMaxWidth()) {
-                        Row(
-                            modifier = Modifier.padding(8.dp).fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Column {
-                                Text(
-                                    d.deviceId,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontFamily = FontFamily.Monospace,
-                                )
-                                Text(
-                                    "${d.model}  ${d.code}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                )
-                            }
-                            Text(d.time, style = MaterialTheme.typography.labelSmall)
-                        }
-                    }
-                }
-            }
-
-            if (upLog.isNotEmpty()) {
-                Text("网关上报（最近 ${upLog.size} 条）", style = MaterialTheme.typography.labelMedium)
-                upLog.takeLast(8).forEach { (topic, payload) ->
-                    Text(
-                        "↓ ${topic.substringAfterLast('/')}  ${payload.take(140)}",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontFamily = FontFamily.Monospace,
-                    )
-                }
-            }
-        }
-    }
-}
-
-// ---------------- 网关信息（PLC，数据来自 telnet + lme_devices.db） ----------------
 
 @Composable
 private fun PlcInfoTab(vm: GatewayDetailViewModel) {
@@ -1221,384 +1088,10 @@ private fun PlcInfoTab(vm: GatewayDetailViewModel) {
     }
 }
 
-// ---------------- 网关 MQTT 重定向 ----------------
-
-@Composable
-private fun MqttRedirectCard(vm: GatewayDetailViewModel) {
-    val busy by vm.mqttRedirectBusy.collectAsState()
-    val stateMsg by vm.mqttRedirectState.collectAsState()
-    val backupExists by vm.mqttBackupExists.collectAsState()
-    val currentHost by vm.mqttCurrentHost.collectAsState()
-    var showConfirm by rememberSaveable { mutableStateOf(false) }
-
-    androidx.compose.runtime.LaunchedEffect(Unit) { vm.checkMqttRedirectState() }
-
-    val redirected = currentHost != null && currentHost != "mqtt.ikingcity.com"
-
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("网关 MQTT 重定向", style = MaterialTheme.typography.titleSmall)
-                Text(
-                    when {
-                        currentHost == null -> "?"
-                        redirected -> "已重定向 → $currentHost"
-                        else -> "云端模式"
-                    },
-                    style = MaterialTheme.typography.labelMedium,
-                    color = if (redirected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-                )
-            }
-            Text(
-                "一键把网关插件的 MQTT 连接改到本 App 内嵌的 MQTT 服务端（手机 IP:1883），" +
-                    "网关消息即可在本 App「MQTT 服务端」页查看；" +
-                    "业务 topic：rexense/zhiju_gateway_rg002/00301BBA02DB/{command/ack,command/down,message/up,ota/ack}",
-                style = MaterialTheme.typography.labelSmall,
-            )
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
-                    androidx.compose.foundation.layout.FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                Button(onClick = { showConfirm = true }, enabled = !busy) {
-                    Text(if (busy) "处理中..." else "一键配置到 App MQTT")
-                }
-                OutlinedButton(
-                    onClick = { vm.restoreMqttConfig() },
-                    enabled = !busy && backupExists,
-                ) { Text("恢复 MQTT 连接信息") }
-            }
-            if (!backupExists) {
-                Text("（尚无备份，恢复按钮在首次一键配置后可用）", style = MaterialTheme.typography.labelSmall)
-            }
-            stateMsg?.let {
-                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary)
-            }
-        }
-    }
-
-    if (showConfirm) {
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { showConfirm = false },
-            title = { Text("确认重定向网关 MQTT？") },
-            text = {
-                Text("将修改网关数据库的插件 MQTT 配置并重启 zigbee_bridge（网关服务短暂中断，" +
-                    "云端 MQTT 连接状态被重置）。原配置会自动备份，可随时恢复。")
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    showConfirm = false
-                    vm.redirectMqttToApp()
-                }) { Text("确定重定向") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showConfirm = false }) { Text("取消") }
-            },
-        )
-    }
-}
-
-// ---------------- 配网 ----------------
-
-@Composable
-private fun PairingTab(vm: GatewayDetailViewModel) {
-    // PLC 网关：仅支持 MQTT 下发组网命令，走独立页面
-    if (vm.type == com.atlantz.debugassist.net.scan.GwType.PLC) {
-        PlcPairingTab(vm)
-        return
-    }
-    val method by vm.pairingMethod.collectAsState()
-    val seconds by vm.pairingSeconds.collectAsState()
-    val logs by vm.pairingLogs.collectAsState()
-    var secondsInput by rememberSaveable { mutableStateOf("60") }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Text("子设备配网", style = MaterialTheme.typography.titleMedium)
-        Text(
-            "开启网关组网窗口后，将子设备进入配对模式即可入网。",
-            style = MaterialTheme.typography.bodySmall,
-        )
-
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("组网方式", style = MaterialTheme.typography.titleSmall)
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
-                    androidx.compose.foundation.layout.FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                    listOf("zigbee" to "ZigBee", "bluetooth" to "蓝牙", "zwave" to "Z-Wave", "plc" to "PLC")
-                        .forEach { (code, label) ->
-                            androidx.compose.material3.FilterChip(
-                                selected = method == code,
-                                onClick = { vm.setPairingMethod(code) },
-                                label = { Text(label) },
-                            )
-                        }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        value = secondsInput,
-                        onValueChange = { v ->
-                            secondsInput = v.filter { it.isDigit() }
-                            v.toIntOrNull()?.let { vm.setPairingSeconds(it) }
-                        },
-                        label = { Text("组网时长(秒)") },
-                        modifier = Modifier.width(140.dp),
-                        singleLine = true,
-                    )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { vm.startPairingHttp() }) { Text("通过 8080 HTTP 配网") }
-                }
-            }
-        }
-
-        if (vm.type == com.atlantz.debugassist.net.scan.GwType.ZIGBEE) {
-            Text(
-                "配网等 MQTT 命令已移至「命令下发」页（本地直连网关 broker 或云端下发）。",
-                style = MaterialTheme.typography.labelSmall,
-            )
-        }
-
-        if (logs.isNotEmpty()) {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    logs.takeLast(12).forEach { l ->
-                        Text(
-                            "[${l.time}] ${l.message}",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontFamily = FontFamily.Monospace,
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-// ---------------- 配网（PLC：直连 MQTT 服务器下发组网命令） ----------------
-
-@Composable
-private fun PlcPairingTab(vm: GatewayDetailViewModel) {
-    val seconds by vm.pairingSeconds.collectAsState()
-    val logs by vm.pairingLogs.collectAsState()
-    val windowUntil by vm.pairingWindowUntil.collectAsState()
-    val joinDevices by vm.joinDevices.collectAsState()
-    val upLog by vm.pairingUpLog.collectAsState()
-    val redirectState by vm.plcRedirectState.collectAsState()
-    val redirectBusy by vm.plcRedirectBusy.collectAsState()
-    var secondsInput by rememberSaveable { mutableStateOf("60") }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Text("PLC 配网（MQTT 下发）", style = MaterialTheme.typography.titleMedium)
-        Text(
-            "PLC 网关仅支持通过 MQTT 下发组网命令。云端 broker 只接受网关自身的 clientId，" +
-                "App 无法直连，需先把网关 MQTT 重定向到 App 内嵌 broker，再从本地下发 start_plc_join。" +
-                "调试完请恢复云端配置。",
-            style = MaterialTheme.typography.bodySmall,
-        )
-
-        // 劫持入口已移至「MQTT 服务端」页
-        Text(
-            "第 1 步：请先到「MQTT 服务端」页对该网关执行「劫持」（重定向到 App broker）。" +
-                (redirectState?.let { "\n状态：$it" } ?: ""),
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.primary,
-        )
-
-        // 第二步：经本地 broker 下发组网命令
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("第 2 步：开启组网窗口", style = MaterialTheme.typography.titleSmall)
-                OutlinedTextField(
-                    value = secondsInput,
-                    onValueChange = { v ->
-                        secondsInput = v.filter { it.isDigit() }
-                        v.toIntOrNull()?.let { vm.setPairingSeconds(it) }
-                    },
-                    label = { Text("组网时长(秒)") },
-                    modifier = Modifier.width(140.dp),
-                    singleLine = true,
-                )
-                val now = remember { System.currentTimeMillis() }
-                Button(onClick = { vm.startPairingViaLocalMqtt() }) {
-                    Text(if (windowUntil > now) "组网窗口开启中…" else "发送 MQTT 组网命令")
-                }
-            }
-        }
-
-        if (joinDevices.isNotEmpty()) {
-            Text("组网成功设备 (${joinDevices.size})", style = MaterialTheme.typography.titleSmall)
-            joinDevices.forEach { d ->
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier.padding(8.dp).fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Column {
-                            Text(
-                                d.deviceId,
-                                style = MaterialTheme.typography.bodySmall,
-                                fontFamily = FontFamily.Monospace,
-                            )
-                            Text("${d.model}  ${d.code}", style = MaterialTheme.typography.labelSmall)
-                        }
-                        Text(d.time, style = MaterialTheme.typography.labelSmall)
-                    }
-                }
-            }
-        }
-
-        if (upLog.isNotEmpty()) {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text("网关上报（最近 ${upLog.size} 条）", style = MaterialTheme.typography.labelMedium)
-                    upLog.takeLast(8).forEach { (topic, payload) ->
-                        Text(
-                            "↓ ${topic.substringAfterLast('/')}  ${payload.take(140)}",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontFamily = FontFamily.Monospace,
-                        )
-                    }
-                }
-            }
-        }
-
-        if (logs.isNotEmpty()) {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    logs.takeLast(12).forEach { l ->
-                        Text(
-                            "[${l.time}] ${l.message}",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontFamily = FontFamily.Monospace,
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-// ---------------- MQTT ----------------
-
-@Composable
-private fun MqttTab(vm: GatewayDetailViewModel) {
-    val state by vm.mqtt.state.collectAsState()
-    val messages by vm.mqtt.messages.collectAsState()
-    val logs by vm.mqtt.logs.collectAsState()
-    var subTopic by rememberSaveable { mutableStateOf("#") }
-    var pubTopic by rememberSaveable { mutableStateOf("") }
-    var pubPayload by rememberSaveable { mutableStateOf("") }
-    var subQos by rememberSaveable { mutableStateOf(1) }
-
-    val connected = state == com.atlantz.debugassist.net.mqtt.MqttClientState.CONNECTED
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Text(
-            when (state) {
-                com.atlantz.debugassist.net.mqtt.MqttClientState.CONNECTED ->
-                    "MQTT: 已连接 ${vm.ip}:${vm.mqttPort()}"
-                com.atlantz.debugassist.net.mqtt.MqttClientState.CONNECTING -> "MQTT: 连接中..."
-                else -> "MQTT: 未连接"
-            },
-            style = MaterialTheme.typography.labelMedium,
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (connected) {
-                Button(onClick = { vm.mqtt.disconnect() }) { Text("断开") }
-            } else {
-                Button(onClick = { vm.connectMqtt() }) { Text("连接网关 MQTT") }
-            }
-        }
-        if (connected) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
-                    value = subTopic,
-                    onValueChange = { subTopic = it },
-                    label = { Text("订阅 Topic") },
-                    modifier = Modifier.weight(1f),
-                    singleLine = true,
-                )
-                Button(onClick = { vm.mqtt.subscribe(subTopic, subQos) }) { Text("订阅") }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
-                    value = pubTopic,
-                    onValueChange = { pubTopic = it },
-                    label = { Text("发布 Topic") },
-                    modifier = Modifier.weight(1f),
-                    singleLine = true,
-                )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
-                    value = pubPayload,
-                    onValueChange = { pubPayload = it },
-                    label = { Text("Payload") },
-                    modifier = Modifier.weight(1f),
-                )
-                Button(
-                    onClick = { vm.mqtt.publish(pubTopic, pubPayload, 1) },
-                    enabled = pubTopic.isNotBlank(),
-                ) { Text("发布") }
-            }
-            Text("消息", style = MaterialTheme.typography.titleSmall)
-            messages.takeLast(20).reversed().forEach { m ->
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(8.dp)) {
-                        Text(
-                            (if (m.direction == com.atlantz.debugassist.net.mqtt.MqttMessageEvent.Direction.RECEIVED) "↓ " else "↑ ") +
-                                "${m.topic}  ${m.time} Q${m.qos}",
-                            style = MaterialTheme.typography.labelSmall,
-                        )
-                        Text(
-                            m.payload.take(300),
-                            style = MaterialTheme.typography.bodySmall,
-                            fontFamily = FontFamily.Monospace,
-                        )
-                    }
-                }
-            }
-        }
-        if (logs.isNotEmpty()) {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(8.dp)) {
-                    logs.takeLast(5).forEach {
-                        Text(it, style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace)
-                    }
-                }
-            }
-        }
-    }
-}
-
+// ---------------- OTA 升级弹窗参数 ----------------
 
 /** OTA 升级弹窗参数（详情页网关/子设备卡片入口）。 */
-private data class OtaTarget(
+data class OtaTarget(
     val targetMac: String,
     val targetModel: String,
     val parentMac: String,
@@ -1609,3 +1102,9 @@ private data class OtaTarget(
     val defaultVersion: String,
     val defaultType: String,
 )
+
+private fun formatLogTime(ms: Long): String =
+    if (ms <= 0) "?" else java.text.SimpleDateFormat(
+        "MM-dd HH:mm:ss", java.util.Locale.US
+    ).format(java.util.Date(ms))
+
