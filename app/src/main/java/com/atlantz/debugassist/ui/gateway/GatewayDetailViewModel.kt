@@ -84,6 +84,21 @@ class GatewayDetailViewModel(
         return err
     }
 
+    /**
+     * 16路空调网关的通道图（"1"=该通道接了空调）。
+     * 网关上报 attrid=0x9010 只转发不落属性缓存，但会写日志，从日志取最新一条。
+     * 返回 null=未找到（调用方回退为全通道）。
+     */
+    suspend fun acChannelMap(deviceName: String): String? {
+        return runCatching {
+            val out = gwExec(
+                "grep -h 'Attribute Id=0x9010' /var/log/rex_gw_zbridge.log* 2>/dev/null | " +
+                    "grep -oE 'Attribute Value=[01]{10,}' | tail -1 | sed 's/.*Attribute Value=//' | tr -d '\\r\\n'"
+            ).trim()
+            out.takeIf { it.length >= 10 && it.all { c -> c == '0' || c == '1' } }
+        }.getOrNull()
+    }
+
     private val _overview = MutableStateFlow<com.atlantz.debugassist.net.gateway.GatewayOverview?>(null)
     val overview: StateFlow<com.atlantz.debugassist.net.gateway.GatewayOverview?> = _overview
 

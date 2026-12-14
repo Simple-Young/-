@@ -1198,6 +1198,8 @@ private fun AcGatewayControlDialog(
     var status by rememberSaveable { mutableStateOf("") }
     var busy by rememberSaveable { mutableStateOf(true) }
     var channel by rememberSaveable { mutableStateOf(1) }
+    // 通道图（"1"=有空调的通道）；未拿到时全部 16 通道可用
+    var activeChannels by rememberSaveable { mutableStateOf(listOf(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16)) }
 
     fun load() {
         scope.launch {
@@ -1205,6 +1207,16 @@ private fun AcGatewayControlDialog(
             try {
                 values = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                     vm.controlGet(device.deviceName)
+                }
+                val map = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    vm.acChannelMap(device.deviceName)
+                }
+                if (map != null) {
+                    val chans = map.mapIndexed { i, c -> if (c == '1') i + 1 else null }.filterNotNull()
+                    if (chans.isNotEmpty()) {
+                        activeChannels = chans
+                        if (channel !in chans) channel = chans.first()
+                    }
                 }
                 status = ""
             } catch (e: Exception) {
@@ -1254,12 +1266,15 @@ private fun AcGatewayControlDialog(
                     }
                 } else {
                     // 通道选择
-                    Text("选择通道", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                    "选择通道（${activeChannels.size} 台）",
+                    style = MaterialTheme.typography.titleSmall,
+                )
                     @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
                     androidx.compose.foundation.layout.FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        (1..16).forEach { n ->
+                        activeChannels.forEach { n ->
                             androidx.compose.material3.FilterChip(
                                 selected = channel == n,
                                 onClick = { channel = n },
