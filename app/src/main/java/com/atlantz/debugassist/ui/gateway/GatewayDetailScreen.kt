@@ -326,9 +326,11 @@ private fun LogTab(vm: GatewayDetailViewModel) {
             if (mode == GatewayDetailViewModel.LogMode.REX) {
                 // rex file picker
                 if (rexFiles.isNotEmpty()) {
-                    Row(
+                    @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+                    androidx.compose.foundation.layout.FlowRow(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         rexFiles.take(3).forEach { f ->
                             androidx.compose.material3.FilterChip(
@@ -344,7 +346,12 @@ private fun LogTab(vm: GatewayDetailViewModel) {
                         }
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                // 小屏适配：按钮放不下时自动换行（FlowRow），避免「实时查看/下载」被挤出屏幕
+                @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+                androidx.compose.foundation.layout.FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
                     Button(onClick = { vm.tailRexLog() }) { Text("实时查看") }
                     OutlinedButton(onClick = { vm.stopLog() }) { Text("停止") }
                     Button(onClick = { vm.downloadRexLog() }, enabled = !saving) {
