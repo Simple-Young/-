@@ -367,13 +367,13 @@ class GatewayDetailViewModel(
 
                     // 优先复用详情页已登录的 telnet 会话（PLC telnetd 单会话，
                     // oneShotBatch 会另开连接互踢）；会话不可用才回退一次性连接
-                    var sent = false
+                    var viaSession = false
                     val sessionOk =
                         telnet.state.value == com.atlantz.debugassist.net.telnet.TelnetState.CONNECTED &&
                         telnet.loggedIn.value
                     if (sessionOk) {
                         telnet.send(combined)
-                        sent = true
+                        viaSession = true
                     } else {
                         // 等详情页的自动连接完成登录（最多 10 秒）
                         val deadline = System.currentTimeMillis() + 10_000
@@ -382,13 +382,13 @@ class GatewayDetailViewModel(
                                 telnet.loggedIn.value
                             ) {
                                 telnet.send(combined)
-                                sent = true
+                                viaSession = true
                                 break
                             }
                             delay(300)
                         }
                     }
-                    if (!sent) {
+                    if (!viaSession) {
                         val all = com.atlantz.debugassist.net.telnet.TelnetSessionManager.oneShotBatch(
                             ip, telnetPort(), cred.user, cred.password, listOf(combined),
                             collectMs = 15000,
@@ -398,13 +398,19 @@ class GatewayDetailViewModel(
                     // 等待文本文件到达
                     val expectNames = listOf("gw_info.txt")
                     _plcLoadStatus.value = "2/3 等待网关 TFTP 推送..."
-                    val deadline = System.currentTimeMillis() + 25_000
+                    var resent = false
+                    val deadline = System.currentTimeMillis() + 30_000
                     while (System.currentTimeMillis() < deadline) {
                         val got = expectNames.count {
                             val f = File(recvDir, it)
                             f.exists() && f.length() > 0
                         }
                         if (got >= expectNames.size) break
+                        // 12 秒还没到且走了会话路径 → 补发一次（会话 send 可能被 shell 吞掉）
+                        if (!resent && System.currentTimeMillis() > deadline - 18_000 && viaSession) {
+                            telnet.send(combined)
+                            resent = true
+                        }
                         // 显示接收进度（已到文件的大小）
                         val parts = expectNames.mapNotNull { n ->
                             val f = File(recvDir, n)
@@ -437,7 +443,10 @@ class GatewayDetailViewModel(
 
                     // 文件没到（差网络 TFTP 丢包）→ 自动重试一次
                     if (infoRaw.isBlank() && allowRetry) {
-                        _plcInfoError.value = "加载失败（网络质量差，传输丢包），自动重试..."
+                        val recvList = recvDir.listFiles()?.joinToString { "${it.name}:${it.length()}B" } ?: "空"
+                        _plcInfoError.value =
+                            "加载失败，自动重试...（诊断: 手机IP=$phoneIp TFTP端口=$tftpPort " +
+                                "会话通道=$viaSession 网关收到文件=$recvList）"
                         delay(2000)
                         loadPlcGatewayInternal(force, allowRetry = false)
                         return@launch
