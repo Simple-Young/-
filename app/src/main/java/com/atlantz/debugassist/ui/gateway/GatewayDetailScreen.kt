@@ -1048,6 +1048,13 @@ private fun DeviceControlDialog(
     onDismiss: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+
+    // 16路空调网关：专用通道控制界面
+    if (device.productKey == "TZE200_EMR1ZHJY") {
+        AcGatewayControlDialog(device, vm, onDismiss)
+        return
+    }
+
     var props by remember {
         mutableStateOf(listOf<com.atlantz.debugassist.net.gateway.GatewayApiClient.TslProperty>())
     }
@@ -1172,6 +1179,187 @@ private fun DeviceControlDialog(
         },
         confirmButton = {
             TextButton(onClick = { if (!busy) reload() }) { Text("刷新") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("关闭") }
+        },
+    )
+}
+
+/** 16路空调网关控制：通道选择 + 开关/模式/风速/温度（点击即下发）。 */
+@Composable
+private fun AcGatewayControlDialog(
+    device: com.atlantz.debugassist.net.gateway.GatewayOverview.Device,
+    vm: GatewayDetailViewModel,
+    onDismiss: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var values by remember { mutableStateOf(emptyMap<String, String>()) }
+    var status by rememberSaveable { mutableStateOf("") }
+    var busy by rememberSaveable { mutableStateOf(true) }
+    var channel by rememberSaveable { mutableStateOf(1) }
+
+    fun load() {
+        scope.launch {
+            busy = true
+            try {
+                values = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    vm.controlGet(device.deviceName)
+                }
+                status = ""
+            } catch (e: Exception) {
+                status = "读取失败: ${e.message}"
+            } finally {
+                busy = false
+            }
+        }
+    }
+    androidx.compose.runtime.LaunchedEffect(device.deviceName) { load() }
+
+    fun send(key: String, v: String, label: String) {
+        scope.launch {
+            busy = true
+            val err = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                vm.controlSet(device.deviceName, mapOf(key to v))
+            }
+            status = if (err == null) "$label($v) 已下发" else "下发失败: $err"
+            if (err == null) values = values + (key to v)
+            busy = false
+        }
+    }
+
+    val ch = "%02d".format(channel)
+    fun cur(prefix: String) = values["${prefix}_$ch"]?.takeIf { it.isNotBlank() }
+
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("空调控制 · 通道$channel") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    device.deviceName,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontFamily = FontFamily.Monospace,
+                    color = MaterialTheme.colorScheme.outline,
+                )
+                if (busy) {
+                    androidx.compose.foundation.layout.Box(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        androidx.compose.material3.CircularProgressIndicator()
+                    }
+                } else {
+                    // 通道选择
+                    Text("选择通道", style = MaterialTheme.typography.titleSmall)
+                    @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+                    androidx.compose.foundation.layout.FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        (1..16).forEach { n ->
+                            androidx.compose.material3.FilterChip(
+                                selected = channel == n,
+                                onClick = { channel = n },
+                                label = { Text("$n", style = MaterialTheme.typography.labelSmall) },
+                            )
+                        }
+                    }
+
+                    // 室内温度（只读显示）
+                    val indoor = cur("indoor_temperature")
+                    Text(
+                        "室内温度：${indoor ?: "—"}°C",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+
+                    // 电源开关
+                    Text("电源开关", style = MaterialTheme.typography.titleSmall)
+                    @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+                    androidx.compose.foundation.layout.FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        listOf("0" to "关闭", "1" to "开启").forEach { (v, label) ->
+                            androidx.compose.material3.FilterChip(
+                                selected = cur("power") == v,
+                                onClick = { send("power_$ch", v, label) },
+                                enabled = !busy,
+                                label = { Text(label, style = MaterialTheme.typography.labelSmall) },
+                            )
+                        }
+                    }
+
+                    // 工作模式
+                    Text("工作模式", style = MaterialTheme.typography.titleSmall)
+                    @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+                    androidx.compose.foundation.layout.FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        listOf("0" to "制冷", "1" to "制热", "2" to "送风", "3" to "除湿").forEach { (v, label) ->
+                            androidx.compose.material3.FilterChip(
+                                selected = cur("mode") == v,
+                                onClick = { send("mode_$ch", v, label) },
+                                enabled = !busy,
+                                label = { Text(label, style = MaterialTheme.typography.labelSmall) },
+                            )
+                        }
+                    }
+
+                    // 风速
+                    Text("风速", style = MaterialTheme.typography.titleSmall)
+                    @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+                    androidx.compose.foundation.layout.FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        listOf("0" to "自动", "1" to "一级", "2" to "二级", "3" to "三级").forEach { (v, label) ->
+                            androidx.compose.material3.FilterChip(
+                                selected = cur("fan_level") == v,
+                                onClick = { send("fan_level_$ch", v, label) },
+                                enabled = !busy,
+                                label = { Text(label, style = MaterialTheme.typography.labelSmall) },
+                            )
+                        }
+                    }
+
+                    // 目标温度（+/- 步进，点击即下发）
+                    Text("目标温度", style = MaterialTheme.typography.titleSmall)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedButton(
+                            onClick = {
+                                val t = (cur("target_temperature")?.toIntOrNull() ?: 26) - 1
+                                if (t >= 16) send("target_temperature_$ch", t.toString(), "${t}°C")
+                            },
+                            enabled = !busy,
+                        ) { Text("−") }
+                        Text(
+                            "${cur("target_temperature") ?: "—"}°C",
+                            style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                        )
+                        OutlinedButton(
+                            onClick = {
+                                val t = (cur("target_temperature")?.toIntOrNull() ?: 26) + 1
+                                if (t <= 32) send("target_temperature_$ch", t.toString(), "${t}°C")
+                            },
+                            enabled = !busy,
+                        ) { Text("+") }
+                    }
+
+                    if (status.isNotBlank()) {
+                        Text(
+                            status,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { if (!busy) load() }) { Text("刷新") }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("关闭") }
