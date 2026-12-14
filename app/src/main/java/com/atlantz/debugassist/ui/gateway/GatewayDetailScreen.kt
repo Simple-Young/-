@@ -1017,7 +1017,25 @@ private fun DeviceControlDialog(
                 } else if (props.isEmpty()) {
                     Text("（物模型为空或无可控属性）", style = MaterialTheme.typography.labelSmall)
                 } else {
-                    props.forEach { p ->
+                    // 只保留网页端可操作的属性：开/关、暂停、亮度、色温、上电勿扰
+                    val whitelist = listOf("power", "pause", "brightness", "color_temperature", "poweroff_no_disturb")
+                    val items = props.filter { it.identifier in whitelist }
+                    if (items.isEmpty()) {
+                        Text("（该设备无网页端可控属性）", style = MaterialTheme.typography.labelSmall)
+                    }
+                    items.forEach { p ->
+                        // 点击即下发的选项：enum 用 specs；数值用常用预设
+                        val options: List<Pair<String, String>> = when (p.identifier) {
+                            "brightness" -> listOf(
+                                "10" to "10%", "30" to "30%", "50" to "50%", "75" to "75%", "100" to "100%",
+                            )
+                            "color_temperature" -> listOf(
+                                "2700" to "2700K", "4000" to "4000K", "5000" to "5000K", "6500" to "6500K",
+                            )
+                            else -> p.specs.entries
+                                .sortedBy { it.key.toIntOrNull() ?: 0 }
+                                .map { (k, v) -> k to if (v.isNotBlank()) v else k }
+                        }
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
@@ -1025,67 +1043,35 @@ private fun DeviceControlDialog(
                                     style = MaterialTheme.typography.labelLarge,
                                     modifier = Modifier.weight(1f),
                                 )
+                                val cur = values[p.identifier]?.takeIf { it.isNotBlank() }
                                 Text(
-                                    "${p.identifier} · ${p.type}",
+                                    cur?.let { c -> "当前: " + (p.specs[c] ?: c) } ?: "",
                                     style = MaterialTheme.typography.labelSmall,
-                                    fontFamily = FontFamily.Monospace,
                                     color = MaterialTheme.colorScheme.outline,
                                 )
                             }
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                when (p.type) {
-                                    "bool", "enum" -> {
-                                        val options = p.specs.keys.sorted()
-                                        @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
-                                        androidx.compose.foundation.layout.FlowRow(
-                                            modifier = Modifier.weight(1f),
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        ) {
-                                            options.forEach { opt ->
-                                                androidx.compose.material3.FilterChip(
-                                                    selected = inputs[p.identifier] == opt,
-                                                    onClick = { inputs = inputs + (p.identifier to opt) },
-                                                    label = { Text(p.specs[opt] ?: opt, style = MaterialTheme.typography.labelSmall) },
-                                                )
-                                            }
-                                        }
-                                    }
-                                    else -> {
-                                        OutlinedTextField(
-                                            value = inputs[p.identifier] ?: "",
-                                            onValueChange = { v -> inputs = inputs + (p.identifier to v) },
-                                            label = {
-                                                Text(
-                                                    "当前: ${values[p.identifier]?.takeIf { it.isNotBlank() } ?: "—"}" +
-                                                        p.specs["unit"]?.let { " ($it)" }.orEmpty(),
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                )
-                                            },
-                                            modifier = Modifier.weight(1f),
-                                            singleLine = true,
-                                        )
-                                    }
-                                }
-                                TextButton(
-                                    onClick = {
-                                        val v = inputs[p.identifier].orEmpty()
-                                        if (v.isBlank()) {
-                                            status = "${p.identifier}: 值为空"
-                                        } else {
+                            @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+                            androidx.compose.foundation.layout.FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                options.forEach { (v, label) ->
+                                    androidx.compose.material3.FilterChip(
+                                        selected = values[p.identifier] == v,
+                                        onClick = {
                                             scope.launch {
                                                 busy = true
                                                 val err = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                                                     vm.controlSet(device.deviceName, mapOf(p.identifier to v))
                                                 }
-                                                status = if (err == null) "${p.identifier} = $v 已下发" else "下发失败: $err"
+                                                status = if (err == null) "${p.name.ifBlank { p.identifier }} = $label 已下发"
+                                                else "下发失败: $err"
+                                                if (err == null) values = values + (p.identifier to v)
                                                 busy = false
-                                                // 下发后回读当前值
-                                                values = values + (p.identifier to v)
                                             }
-                                        }
-                                    },
-                                    enabled = !busy,
-                                ) { Text("下发") }
+                                        },
+                                        label = { Text(label, style = MaterialTheme.typography.labelSmall) },
+                                    )
+                                }
                             }
                         }
                     }
