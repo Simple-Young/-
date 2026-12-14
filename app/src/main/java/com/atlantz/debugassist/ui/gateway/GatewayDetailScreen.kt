@@ -442,7 +442,8 @@ private fun WebTab(vm: GatewayDetailViewModel) {
                 style = MaterialTheme.typography.labelMedium,
                 fontFamily = FontFamily.Monospace,
             )
-            OutlinedButton(onClick = { vm.fetchOverview() }, enabled = !loading) {
+            // force=true：真正重新拉取（否则命中缓存，IPK 更新后版本号不变）
+            OutlinedButton(onClick = { vm.fetchOverview(force = true) }, enabled = !loading) {
                 Text(if (loading) "加载中..." else "刷新")
             }
         }

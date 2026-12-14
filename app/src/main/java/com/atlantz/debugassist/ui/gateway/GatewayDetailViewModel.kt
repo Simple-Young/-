@@ -120,6 +120,9 @@ class GatewayDetailViewModel(
                 if (type != GwType.PLC) ensureTerminal()
                 _overview.value = api.fetchOverview()
                 com.atlantz.debugassist.net.gateway.GatewayInfoCache.overview = _overview.value
+                // 版本同步到注册表（OTA 弹窗默认版本用），IPK 更新后保持最新
+                _overview.value?.version?.takeIf { it.isNotBlank() }
+                    ?.let { com.atlantz.debugassist.net.gateway.GatewaySessionRegistry.setVersion(ip, it) }
                 enrichDevicesFromDb()
             } catch (e: Exception) {
                 _overviewError.value = "获取失败: ${e.message}（确认网关 Web 服务在 :8080）"
