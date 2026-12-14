@@ -4,6 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -698,77 +700,34 @@ private fun DeviceListTab(vm: GatewayDetailViewModel) {
             var confirmDelete by androidx.compose.runtime.saveable.rememberSaveable {
                 androidx.compose.runtime.mutableStateOf<String?>(null)
             }
-            o.devices.chunked(2).forEach { rowDevices ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    rowDevices.forEach { d ->
-                        val meta = deviceMeta[d.deviceName]
-                        Card(
-                            modifier = Modifier.weight(1f),
-                            colors = androidx.compose.material3.CardDefaults.cardColors(
-                                containerColor = if (d.online)
-                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.3f)
-                                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                            ),
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(2.dp),
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        if (d.online) "● 在线" else "● 离线",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (d.online) MaterialTheme.colorScheme.primary
-                                        else MaterialTheme.colorScheme.outline,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    if (d.online) {
-                                        TextButton(
-                                            onClick = { controlDevice = d },
-                                            contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
-                                        ) {
-                                            Text("控制", style = MaterialTheme.typography.labelSmall)
-                                        }
-                                    }
-                                    TextButton(
-                                        onClick = {
-                                            otaTarget = OtaTarget(
-                                                targetMac = d.deviceName,
-                                                targetModel = meta?.modelId ?: "",
-                                                parentMac = gatewayMacZ,
-                                                gatewayMac = gatewayMacZ,
-                                                gatewayModel = models[vm.ip] ?: "zhiju.gateway.rg002",
-                                                vendor = "rexense",
-                                                zigbeeProto = true,
-                                                defaultVersion = meta?.version ?: versions[vm.ip] ?: "",
-                                                defaultType = "switch",
-                                            )
-                                        },
-                                        contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
-                                    ) {
-                                        Text("升级", style = MaterialTheme.typography.labelSmall)
-                                    }
-                                    TextButton(
-                                        onClick = { confirmDelete = d.deviceName },
-                                        contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
-                                    ) {
-                                        Text("删除", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
-                                    }
-                                }
-                                Text(d.displayName, style = MaterialTheme.typography.labelLarge, maxLines = 2)
-                                Text(d.deviceName, style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace)
-                                InfoLine("厂商", meta?.vendor?.ifBlank { null } ?: "—")
-                                InfoLine("版本", meta?.version?.ifBlank { null } ?: "—")
-                                InfoLine("模组", meta?.modelId?.ifBlank { null } ?: "—")
-                                InfoLine("添加", meta?.createTime?.ifBlank { null } ?: "—")
-                            }
-                        }
-                    }
-                    if (rowDevices.size == 1) Spacer(Modifier.weight(1f))
-                }
+            if (o.devices.isEmpty()) {
+                Text(
+                    "（无子设备，试试点「刷新」或检查网关）",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.outline,
+                )
+            }
+            o.devices.forEach { d ->
+                val meta = deviceMeta[d.deviceName]
+                ZigbeeDeviceCard(
+                    d = d,
+                    meta = meta,
+                    onControl = { controlDevice = d },
+                    onUpgrade = {
+                        otaTarget = OtaTarget(
+                            targetMac = d.deviceName,
+                            targetModel = meta?.modelId ?: "",
+                            parentMac = gatewayMacZ,
+                            gatewayMac = gatewayMacZ,
+                            gatewayModel = models[vm.ip] ?: "zhiju.gateway.rg002",
+                            vendor = "rexense",
+                            zigbeeProto = true,
+                            defaultVersion = meta?.version ?: versions[vm.ip] ?: "",
+                            defaultType = "switch",
+                        )
+                    },
+                    onDelete = { confirmDelete = d.deviceName },
+                )
             }
             confirmDelete?.let { name ->
                 androidx.compose.material3.AlertDialog(
@@ -787,6 +746,160 @@ private fun DeviceListTab(vm: GatewayDetailViewModel) {
         }
 
         DeviceLogsCard(vm)
+    }
+}
+
+/** 品类小标签。 */
+@Composable
+private fun DeviceCategoryChip(text: String) {
+    androidx.compose.material3.Surface(
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(6.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer,
+    ) {
+        Text(
+            text,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSecondaryContainer,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+        )
+    }
+}
+
+/** 在线状态胶囊。 */
+@Composable
+private fun DeviceOnlineBadge(online: Boolean) {
+    androidx.compose.material3.Surface(
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(50),
+        color = if (online) MaterialTheme.colorScheme.primaryContainer
+        else MaterialTheme.colorScheme.surfaceVariant,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            androidx.compose.foundation.layout.Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .background(
+                        if (online) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.outline,
+                        androidx.compose.foundation.shape.CircleShape,
+                    ),
+            )
+            Spacer(Modifier.width(5.dp))
+            Text(
+                if (online) "在线" else "离线",
+                style = MaterialTheme.typography.labelSmall,
+                color = if (online) MaterialTheme.colorScheme.onPrimaryContainer
+                else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+/** zigbee 子设备卡片（品类 + 在线徽章 + 元信息 + 操作）。 */
+@Composable
+private fun ZigbeeDeviceCard(
+    d: com.atlantz.debugassist.net.gateway.GatewayOverview.Device,
+    meta: GatewayDetailViewModel.DeviceDbMeta?,
+    onControl: () -> Unit,
+    onUpgrade: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+        colors = androidx.compose.material3.CardDefaults.cardColors(
+            containerColor = if (d.online) MaterialTheme.colorScheme.surface
+            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+        ),
+        elevation = androidx.compose.material3.CardDefaults.cardElevation(
+            defaultElevation = if (d.online) 2.dp else 0.dp,
+        ),
+    ) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                DeviceCategoryChip(d.productName.ifBlank { "子设备" })
+                DeviceOnlineBadge(d.online)
+            }
+            Text(d.displayName, style = MaterialTheme.typography.titleMedium, maxLines = 2)
+            Text(
+                d.deviceName,
+                style = MaterialTheme.typography.labelSmall,
+                fontFamily = FontFamily.Monospace,
+                color = MaterialTheme.colorScheme.outline,
+            )
+            val metas = listOf(
+                "厂商" to meta?.vendor,
+                "版本" to meta?.version,
+                "模组" to meta?.modelId,
+                "添加" to meta?.createTime,
+            ).filter { !it.second.isNullOrBlank() }
+            if (metas.isNotEmpty()) {
+                Text(
+                    metas.joinToString("  ·  ") { "${it.first} ${it.second}" },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (d.online) {
+                    TextButton(onClick = onControl, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp)) {
+                        Text("控制", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                    }
+                }
+                TextButton(onClick = onUpgrade, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp)) {
+                    Text("升级", style = MaterialTheme.typography.labelSmall)
+                }
+                TextButton(onClick = onDelete, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp)) {
+                    Text("删除", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                }
+            }
+        }
+    }
+}
+
+/** PLC 子设备卡片（品类 = 型号）。 */
+@Composable
+private fun PlcDeviceCard(d: com.atlantz.debugassist.ui.gateway.GatewayDetailViewModel.PlcDeviceCard, onUpgrade: () -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+        elevation = androidx.compose.material3.CardDefaults.cardElevation(defaultElevation = 2.dp),
+    ) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                DeviceCategoryChip(d.model.ifBlank { "子设备" })
+            }
+            Text(d.name, style = MaterialTheme.typography.titleMedium, maxLines = 2)
+            Text(
+                d.mac,
+                style = MaterialTheme.typography.labelSmall,
+                fontFamily = FontFamily.Monospace,
+                color = MaterialTheme.colorScheme.outline,
+            )
+            InfoLine("房间", d.room.ifBlank { "—" })
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                TextButton(onClick = onUpgrade, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp)) {
+                    Text("升级", style = MaterialTheme.typography.labelSmall)
+                }
+            }
+        }
     }
 }
 
@@ -909,48 +1022,20 @@ private fun PlcDeviceListContent(vm: GatewayDetailViewModel) {
                 color = MaterialTheme.colorScheme.outline,
             )
         }
-        devices.chunked(2).forEach { rowDevices ->
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                rowDevices.forEach { d ->
-                    Card(modifier = Modifier.weight(1f)) {
-                        Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    d.name,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    maxLines = 2,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                TextButton(
-                                    onClick = {
-                                        otaTarget = OtaTarget(
-                                            targetMac = d.mac,
-                                            targetModel = d.model,
-                                            parentMac = gatewayMacP,
-                                            gatewayMac = gatewayMacP,
-                                            gatewayModel = info?.model ?: "zhiju.gateway.pp2",
-                                            vendor = "zhiju",
-                                            zigbeeProto = false,
-                                            defaultVersion = "",
-                                            defaultType = "plc",
-                                        )
-                                    },
-                                    contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
-                                ) {
-                                    Text("升级", style = MaterialTheme.typography.labelSmall)
-                                }
-                            }
-                            Text(d.mac, style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace)
-                            InfoLine("型号", d.model)
-                            InfoLine("房间", d.room.ifBlank { "—" })
-                        }
-                    }
-                }
-                if (rowDevices.size == 1) Spacer(Modifier.weight(1f))
-            }
+        devices.forEach { d ->
+            PlcDeviceCard(d = d, onUpgrade = {
+                otaTarget = OtaTarget(
+                    targetMac = d.mac,
+                    targetModel = d.model,
+                    parentMac = gatewayMacP,
+                    gatewayMac = gatewayMacP,
+                    gatewayModel = info?.model ?: "zhiju.gateway.pp2",
+                    vendor = "zhiju",
+                    zigbeeProto = false,
+                    defaultVersion = "",
+                    defaultType = "plc",
+                )
+            })
         }
     }
 }

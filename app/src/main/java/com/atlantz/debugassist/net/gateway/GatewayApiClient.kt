@@ -25,6 +25,7 @@ data class GatewayOverview(
         val displayName: String,
         val deviceName: String,
         val productKey: String,
+        val productName: String,
         val online: Boolean,
     )
 }
@@ -129,6 +130,7 @@ class GatewayApiClient(private val host: String, private val httpPort: Int) {
                     displayName = alias.ifBlank { productName.ifBlank { deviceName } },
                     deviceName = deviceName,
                     productKey = o.optString("productKey"),
+                    productName = productName,
                     online = status == 0,
                 )
             }
