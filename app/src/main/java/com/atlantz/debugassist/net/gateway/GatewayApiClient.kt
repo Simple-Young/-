@@ -264,15 +264,23 @@ class GatewayApiClient(private val host: String, private val httpPort: Int) {
     }
 
     /**
-     * 属性下发：POST /thing/attribute/set，扁平载荷 {deviceName, 属性:值,...}
-     * （扒自网关管理页 OTA 推 url 的真实调用格式）。值统一按字符串下发。
+     * 属性下发：POST /thing/attribute/set
+     * 载荷（反汇编 zigbee_bridge 实测确认）：
+     * {"deviceName": X, "items": {"属性": 值, ...}}——items 每项 key=属性名。
+     * 数值/布尔尽量转成数字类型下发（后端按 TSL 类型解析）。
      * 返回 null=成功，否则为错误描述。
      */
     suspend fun setDeviceAttributes(deviceName: String, props: Map<String, String>): String? {
         if (token == null) login()
         val body = JSONObject()
         body.put("deviceName", deviceName)
-        props.forEach { (k, v) -> body.put(k, v) }
+        val items = JSONObject()
+        props.forEach { (k, v) ->
+            v.toIntOrNull()?.let { items.put(k, it) }
+                ?: v.toDoubleOrNull()?.let { items.put(k, it) }
+                ?: items.put(k, v)
+        }
+        body.put("items", items)
         val text = http("POST", "/thing/attribute/set", body.toString())
         val json = runCatching { JSONObject(text) }.getOrNull()
             ?: return "响应解析失败: ${text.take(80)}"
