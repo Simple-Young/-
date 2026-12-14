@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -808,10 +809,19 @@ private fun ZigbeeDeviceCard(
     onDelete: () -> Unit,
 ) {
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (d.online) Modifier else Modifier.border(
+                    1.dp,
+                    MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
+                    androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+                )
+            ),
         shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
         colors = androidx.compose.material3.CardDefaults.cardColors(
-            containerColor = if (d.online) MaterialTheme.colorScheme.surface
+            // 在线卡片用完整 surfaceVariant（比页面背景深一档），离线淡化+描边区分
+            containerColor = if (d.online) MaterialTheme.colorScheme.surfaceVariant
             else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
         ),
         elevation = androidx.compose.material3.CardDefaults.cardElevation(
@@ -874,6 +884,9 @@ private fun PlcDeviceCard(d: com.atlantz.debugassist.ui.gateway.GatewayDetailVie
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+        colors = androidx.compose.material3.CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+        ),
         elevation = androidx.compose.material3.CardDefaults.cardElevation(defaultElevation = 2.dp),
     ) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
