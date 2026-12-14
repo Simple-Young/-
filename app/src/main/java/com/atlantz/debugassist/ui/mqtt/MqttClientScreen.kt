@@ -192,6 +192,9 @@ fun MqttClientScreen() {
                         containerColor = MaterialTheme.colorScheme.surfaceVariant,
                     ),
                 ) {
+                    val expanded = androidx.compose.runtime.remember {
+                        androidx.compose.runtime.mutableStateOf(false)
+                    }
                     Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -210,12 +213,25 @@ fun MqttClientScreen() {
                                 color = MaterialTheme.colorScheme.outline,
                             )
                         }
+                        // 完整 payload：默认 4 行折叠，点击展开全部（不再截断 400 字符）
                         Text(
-                            e.payload.take(400),
+                            e.payload,
                             style = MaterialTheme.typography.labelSmall,
                             fontFamily = FontFamily.Monospace,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = if (expanded.value) Int.MAX_VALUE else 4,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { expanded.value = !expanded.value },
                         )
+                        if (!expanded.value && e.payload.length > 160) {
+                            Text(
+                                "点击展开全文",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
                     }
                 }
             }
