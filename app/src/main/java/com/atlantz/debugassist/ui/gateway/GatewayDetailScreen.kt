@@ -1208,14 +1208,27 @@ private fun AcGatewayControlDialog(
                 values = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                     vm.controlGet(device.deviceName)
                 }
-                val map = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    vm.acChannelMap(device.deviceName)
+                // 与网页端一致：有属性值的通道才算有空调（网页显示"无"的即全空通道）
+                val withValues = (1..16).filter { n ->
+                    val suffix = "%02d".format(n)
+                    values.any { (k, v) ->
+                        v.isNotBlank() && (k.endsWith("_$suffix") || k == "channel_map")
+                    }
                 }
-                if (map != null) {
-                    val chans = map.mapIndexed { i, c -> if (c == '1') i + 1 else null }.filterNotNull()
-                    if (chans.isNotEmpty()) {
-                        activeChannels = chans
-                        if (channel !in chans) channel = chans.first()
+                if (withValues.isNotEmpty()) {
+                    activeChannels = withValues
+                    if (channel !in withValues) channel = withValues.first()
+                } else {
+                    // 属性全空时兜底：通道图日志（最新一次上报）
+                    val map = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        vm.acChannelMap(device.deviceName)
+                    }
+                    if (map != null) {
+                        val chans = map.mapIndexed { i, c -> if (c == '1') i + 1 else null }.filterNotNull()
+                        if (chans.isNotEmpty()) {
+                            activeChannels = chans
+                            if (channel !in chans) channel = chans.first()
+                        }
                     }
                 }
                 status = ""
