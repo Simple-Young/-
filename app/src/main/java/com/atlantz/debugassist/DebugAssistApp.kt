@@ -4,17 +4,45 @@ import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 class DebugAssistApp : Application() {
 
     lateinit var settings: com.atlantz.debugassist.data.SettingsRepository
         private set
 
+    private val appScope = kotlinx.coroutines.CoroutineScope(
+        kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO
+    )
+
     override fun onCreate() {
         super.onCreate()
         app = this
         settings = com.atlantz.debugassist.data.SettingsRepository.get(this)
         createNotificationChannels()
+        startBuiltInServers()
+    }
+
+    /** 内置文件服务：TFTP + HTTP 随 App 自动启动（原「文件服务」页已移除）。 */
+    private fun startBuiltInServers() {
+        appScope.launch {
+            val registry = com.atlantz.debugassist.service.ServerRegistry
+            val root = java.io.File(
+                getExternalFilesDir(null)?.absolutePath ?: filesDir.absolutePath
+            ).apply { mkdirs() }
+            val tftpPort = settings.tftpPort().first()
+            val httpPort = settings.httpPort().first()
+            if (registry.tftpServer == null) {
+                val tftp = com.atlantz.debugassist.net.tftp.SimpleTftpServer(root, tftpPort)
+                if (tftp.start()) registry.tftpServer = tftp
+            }
+            if (registry.httpServer == null) {
+                val http = com.atlantz.debugassist.net.http.FileServerHttpd(root, httpPort)
+                runCatching { http.start(5000) }.onSuccess { registry.httpServer = http }
+            }
+            com.atlantz.debugassist.service.DebugServerService.start(this@DebugAssistApp)
+        }
     }
 
     private fun createNotificationChannels() {

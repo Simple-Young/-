@@ -50,7 +50,6 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.atlantz.debugassist.net.gateway.GatewaySessionRegistry
 import com.atlantz.debugassist.net.scan.GwType
-import com.atlantz.debugassist.ui.files.FilesScreen
 import com.atlantz.debugassist.ui.gateway.GatewayDetailScreen
 import com.atlantz.debugassist.ui.gateway.GatewayScreen
 import com.atlantz.debugassist.ui.mqtt.MqttClientScreen
@@ -60,7 +59,6 @@ import kotlinx.coroutines.launch
 
 enum class Dest(val route: String, val label: String, val icon: ImageVector) {
     GATEWAY("gateway", "设备扫描", Icons.Filled.Router),
-    FILES("files", "文件服务", Icons.Filled.Folder),
     MQTT("mqtt", "MQTT 客户端", Icons.Filled.SubdirectoryArrowRight),
     BROKER("broker", "命令下发", Icons.Filled.Storage),
 }
@@ -149,6 +147,9 @@ fun AppScaffold() {
                     onOpenRouter = { routerIp ->
                         navController.navigate("router_devices?ip=$routerIp")
                     },
+                    onOpenGateway = { ip, type ->
+                        navController.navigate("gateway_detail?ip=$ip&type=${type.name}")
+                    },
                 )
             }
             composable(
@@ -178,7 +179,6 @@ fun AppScaffold() {
                     type = type,
                 )
             }
-            composable(Dest.FILES.route) { FilesScreen() }
             composable(Dest.MQTT.route) { MqttClientScreen() }
             composable(Dest.BROKER.route) { com.atlantz.debugassist.ui.command.CommandScreen() }
 

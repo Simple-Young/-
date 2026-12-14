@@ -39,11 +39,16 @@ import kotlinx.coroutines.withContext
 @Composable
 fun GatewayScreen(
     onOpenRouter: (String) -> Unit = {},
+    onOpenGateway: (String, com.atlantz.debugassist.net.scan.GwType) -> Unit = { _, _ -> },
     vm: GatewayViewModel = viewModel(factory = GatewayViewModel.Factory()),
 ) {
     val state by vm.scanState.collectAsState()
     // 切换 Wi-Fi/网络后回到本页时刷新本机 IP
     androidx.compose.runtime.LaunchedEffect(Unit) { vm.refreshLocalIp() }
+    // 已连接网关（原侧边栏列表移入扫描页顶部）
+    val sessions by com.atlantz.debugassist.net.gateway.GatewaySessionRegistry.sessions.collectAsState()
+    val clientIds by com.atlantz.debugassist.net.gateway.GatewaySessionRegistry.clientIds.collectAsState()
+    val macs by com.atlantz.debugassist.net.gateway.GatewaySessionRegistry.macs.collectAsState()
 
     val devices by vm.devices.collectAsState()
     val progress by vm.progress.collectAsState()
@@ -82,7 +87,62 @@ fun GatewayScreen(
 
         Spacer(Modifier.height(8.dp))
 
-        LazyColumn(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        // 已连接网关（点击进详情页，保持侧边栏同步）
+        if (sessions.isNotEmpty()) {
+            Text("已连接网关 (${sessions.size})", style = MaterialTheme.typography.titleSmall)
+            sessions.asReversed().forEach { s ->
+                val sshState = s.ssh.state.collectAsState().value
+                val telnetState = s.telnet.state.collectAsState().value
+                val connected = sshState == com.atlantz.debugassist.net.ssh.SshState.CONNECTED ||
+                    telnetState == com.atlantz.debugassist.net.telnet.TelnetState.CONNECTED
+                val connecting = sshState == com.atlantz.debugassist.net.ssh.SshState.CONNECTING ||
+                    telnetState == com.atlantz.debugassist.net.telnet.TelnetState.CONNECTING
+                val typeLabel = when (s.type) {
+                    com.atlantz.debugassist.net.scan.GwType.ZIGBEE -> "zigbee中枢网关"
+                    com.atlantz.debugassist.net.scan.GwType.PLC -> "plc中枢网关"
+                    com.atlantz.debugassist.net.scan.GwType.GENERIC -> "设备"
+                }
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onOpenGateway(s.ip, s.type) },
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                clientIds[s.ip] ?: macs[s.ip] ?: s.ip,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontFamily = FontFamily.Monospace,
+                            )
+                            Text(
+                                "$typeLabel · ${s.ip}" + when {
+                                    connected -> " · 已连接"
+                                    connecting -> " · 连接中"
+                                    else -> " · 已断开"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = when {
+                                    connected -> MaterialTheme.colorScheme.primary
+                                    connecting -> MaterialTheme.colorScheme.tertiary
+                                    else -> MaterialTheme.colorScheme.outline
+                                },
+                            )
+                        }
+                        Text(
+                            "详情 →",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+
+        LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (state == ScanState.DONE && devices.isEmpty()) {
                 item {
                     Card(modifier = Modifier.fillMaxWidth()) {
