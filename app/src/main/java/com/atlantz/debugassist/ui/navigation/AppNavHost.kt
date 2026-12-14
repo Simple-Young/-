@@ -14,6 +14,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Router
@@ -55,6 +56,7 @@ import com.atlantz.debugassist.net.gateway.GatewaySessionRegistry
 import com.atlantz.debugassist.net.scan.GwType
 import com.atlantz.debugassist.ui.gateway.GatewayDetailScreen
 import com.atlantz.debugassist.ui.gateway.GatewayScreen
+import com.atlantz.debugassist.ui.gateway.GatewaysScreen
 import com.atlantz.debugassist.ui.mqtt.MqttClientScreen
 import com.atlantz.debugassist.ui.ssh.SshScreen
 import com.atlantz.debugassist.ui.telnet.TelnetScreen
@@ -62,6 +64,7 @@ import kotlinx.coroutines.launch
 
 enum class Dest(val route: String, val label: String, val icon: ImageVector) {
     GATEWAY("gateway", "设备扫描", Icons.Filled.Router),
+    GATEWAYS("gateways", "已连接网关", Icons.Filled.Devices),
     MQTT("mqtt", "MQTT 客户端", Icons.Filled.SubdirectoryArrowRight),
     BROKER("broker", "命令下发", Icons.Filled.Storage),
 }
@@ -137,27 +140,6 @@ fun AppScaffold() {
                             label = { Text(dest.label) },
                         )
                     }
-                    // 已连接网关作为动态 Tab 显示在底部导航栏末尾
-                    val sessions by GatewaySessionRegistry.sessions.collectAsState()
-                    val clientIds by GatewaySessionRegistry.clientIds.collectAsState()
-                    sessions.asReversed().take(3).forEach { s ->
-                        val sshState by s.ssh.state.collectAsState()
-                        val telnetState by s.telnet.state.collectAsState()
-                        val connected = sshState == com.atlantz.debugassist.net.ssh.SshState.CONNECTED ||
-                            telnetState == com.atlantz.debugassist.net.telnet.TelnetState.CONNECTED
-                        val cid = clientIds[s.ip] ?: s.ip
-                        NavigationBarItem(
-                            selected = currentDestination?.route == "gateway_detail?ip={ip}&type={type}" &&
-                                backStackEntry?.arguments?.getString("ip") == s.ip,
-                            onClick = {
-                                navController.navigate("gateway_detail?ip=${s.ip}&type=${s.type.name}") {
-                                    launchSingleTop = true
-                                }
-                            },
-                            icon = { Icon(Icons.Filled.Router, contentDescription = cid) },
-                            label = { Text(cid.takeLast(6), maxLines = 1) },
-                        )
-                    }
                 }
             },
         ) { padding ->
@@ -199,6 +181,19 @@ fun AppScaffold() {
                     ip = entry.arguments?.getString("ip") ?: "",
                     type = type,
                 )
+            }
+            composable(Dest.GATEWAYS.route) {
+                GatewaysScreen(onOpenGateway = { ip, type ->
+                    // 已在该详情页 → 先弹栈再重新进入（刷新详情页）
+                    if (currentDestination?.route == "gateway_detail?ip={ip}&type={type}" &&
+                        backStackEntry?.arguments?.getString("ip") == ip
+                    ) {
+                        navController.popBackStack(Dest.GATEWAYS.route, inclusive = false)
+                    }
+                    navController.navigate("gateway_detail?ip=$ip&type=${type.name}") {
+                        launchSingleTop = true
+                    }
+                })
             }
             composable(Dest.MQTT.route) { MqttClientScreen() }
             composable(Dest.BROKER.route) { com.atlantz.debugassist.ui.command.CommandScreen() }
