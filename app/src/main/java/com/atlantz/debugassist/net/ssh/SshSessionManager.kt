@@ -297,6 +297,9 @@ class SshSessionManager {
             }
             cmd.outputStream.write(0) // 数据结束标记
             cmd.outputStream.flush()
+            // 必须关闭 stdin 发送 EOF：远端 scp 写完文件后会继续等下一条命令，
+            // 不关 stdin 它永远不退出，join() 就卡死在「传输中100%」
+            runCatching { cmd.outputStream.close() }
             readAck()
             cmd.join()
             if (timedOut.get()) throw IllegalStateException("SCP 传输超时（${timeoutMs / 1000}s），已中止")
