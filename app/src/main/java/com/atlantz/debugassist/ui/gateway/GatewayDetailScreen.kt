@@ -103,6 +103,31 @@ fun GatewayDetailScreen(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
+        // 顶部网关类型标识
+        val typeLabel = when (vm.type) {
+            com.atlantz.debugassist.net.scan.GwType.ZIGBEE -> "zigbee中枢网关"
+            com.atlantz.debugassist.net.scan.GwType.PLC -> "plc中枢网关"
+            com.atlantz.debugassist.net.scan.GwType.GENERIC -> "设备"
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                typeLabel,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            Text(
+                ip,
+                style = MaterialTheme.typography.labelMedium,
+                fontFamily = FontFamily.Monospace,
+                color = MaterialTheme.colorScheme.outline,
+            )
+        }
         StatusBar(text = header)
         TabRow(selectedTabIndex = tab.coerceIn(0, tabs.size - 1)) {
             tabs.forEachIndexed { i, t ->
