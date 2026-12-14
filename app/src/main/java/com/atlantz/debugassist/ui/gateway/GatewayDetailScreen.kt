@@ -67,7 +67,8 @@ fun GatewayDetailScreen(
     val openwrtDetected by vm.openwrtDetected.collectAsState()
     LaunchedEffect(Unit) { if (type == GwType.GENERIC) vm.detectOpenwrt() }
     val tabs = remember(type, overviewState, openwrtDetected) {
-        val zigbeeTabs = listOf("终端", "IPK 管理", "日志", "网关信息", "数据库", "配网", "MQTT")
+        // zigbee：配网与 MQTT 劫持移入「网关信息」页（原独立 Tab 已去掉）
+        val zigbeeTabs = listOf("终端", "IPK 管理", "日志", "网关信息", "数据库")
         when (type) {
             GwType.ZIGBEE -> zigbeeTabs
             GwType.PLC -> listOf("网关信息", "终端", "日志", "数据库", "配网", "MQTT")
@@ -755,6 +756,70 @@ private fun WebTab(vm: GatewayDetailViewModel) {
                         }
                         Text(
                             entry.content.take(200),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace,
+                        )
+                    }
+                }
+            }
+        }
+
+        // 配网（原「配网」Tab 移入网关信息页）
+        ZigbeePairingCard(vm)
+        // MQTT 劫持（原「MQTT」Tab 移入网关信息页）
+        MqttRedirectCard(vm)
+    }
+}
+
+/** 配网卡（zigbee 网关信息页内嵌）：组网方式 + 时长 + 8080 HTTP 开启组网窗口。 */
+@Composable
+private fun ZigbeePairingCard(vm: GatewayDetailViewModel) {
+    val method by vm.pairingMethod.collectAsState()
+    val seconds by vm.pairingSeconds.collectAsState()
+    val logs by vm.pairingLogs.collectAsState()
+    var secondsInput by rememberSaveable { mutableStateOf("60") }
+
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("子设备配网", style = MaterialTheme.typography.titleSmall)
+            Text(
+                "开启网关组网窗口后，将子设备进入配对模式即可入网。",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+            androidx.compose.foundation.layout.FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                listOf("zigbee" to "ZigBee", "bluetooth" to "蓝牙", "zwave" to "Z-Wave", "plc" to "PLC")
+                    .forEach { (code, label) ->
+                        androidx.compose.material3.FilterChip(
+                            selected = method == code,
+                            onClick = { vm.setPairingMethod(code) },
+                            label = { Text(label) },
+                        )
+                    }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = secondsInput,
+                    onValueChange = { v ->
+                        secondsInput = v.filter { it.isDigit() }
+                        v.toIntOrNull()?.let { vm.setPairingSeconds(it) }
+                    },
+                    label = { Text("组网时长(秒)") },
+                    modifier = Modifier.weight(1f),
+                    singleLine = true,
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { vm.startPairingHttp() }) { Text("通过 8080 HTTP 配网") }
+            }
+            if (logs.isNotEmpty()) {
+                Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    logs.takeLast(12).forEach { l ->
+                        Text(
+                            "[${l.time}] ${l.message}",
                             style = MaterialTheme.typography.labelSmall,
                             fontFamily = FontFamily.Monospace,
                         )
