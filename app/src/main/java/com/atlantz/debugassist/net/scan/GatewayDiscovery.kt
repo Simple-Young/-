@@ -14,7 +14,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 enum class GwType { ZIGBEE, PLC, GENERIC }
 
 fun gwTypeOfPorts(ports: Set<Int>): GwType = when {
-    22 in ports && 8080 in ports && 1883 in ports -> GwType.ZIGBEE
+    // 8080 网页端口可能关闭，仅凭 SSH + MQTT 即可识别 zigbee 中枢网关
+    22 in ports && 1883 in ports -> GwType.ZIGBEE
     23 in ports && 1883 in ports -> GwType.PLC
     22 in ports -> GwType.GENERIC
     23 in ports -> GwType.GENERIC
