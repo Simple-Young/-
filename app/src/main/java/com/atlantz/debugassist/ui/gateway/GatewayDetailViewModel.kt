@@ -297,6 +297,8 @@ class GatewayDetailViewModel(
     val plcWifi: StateFlow<PlcWifiInfo?> = _plcWifi
 
     private val _plcInfoLoading = MutableStateFlow(false)
+    private val _plcLoadStatus = MutableStateFlow("")
+    val plcLoadStatus: StateFlow<String> = _plcLoadStatus
     val plcInfoLoading: StateFlow<Boolean> = _plcInfoLoading
 
     private val _plcInfoError = MutableStateFlow<String?>(null)
@@ -338,6 +340,7 @@ class GatewayDetailViewModel(
             _plcInfoError.value = null
             try {
                 stopPlcLogStream()
+                _plcLoadStatus.value = "1/3 连接网关（telnet）..."
                 val phoneIp = com.atlantz.debugassist.util.NetUtil.localIpv4Addresses().firstOrNull()
                     ?: throw IllegalStateException("手机无局域网 IP")
                 val ctx = DebugAssistApp.get()
@@ -368,6 +371,7 @@ class GatewayDetailViewModel(
 
                     // 等待文本文件到达
                     val expectNames = listOf("gw_info.txt")
+                    _plcLoadStatus.value = "2/3 等待网关 TFTP 推送..."
                     val deadline = System.currentTimeMillis() + 25_000
                     while (System.currentTimeMillis() < deadline) {
                         val got = expectNames.count {
@@ -375,8 +379,16 @@ class GatewayDetailViewModel(
                             f.exists() && f.length() > 0
                         }
                         if (got >= expectNames.size) break
+                        // 显示接收进度（已到文件的大小）
+                        val parts = expectNames.mapNotNull { n ->
+                            val f = File(recvDir, n)
+                            if (f.exists()) "${n} ${f.length() / 1024}KB" else null
+                        }
+                        _plcLoadStatus.value = if (parts.isEmpty()) "2/3 等待网关 TFTP 推送..."
+                        else "2/3 接收中 ${parts.joinToString(" / ")}"
                         delay(500)
                     }
+                    _plcLoadStatus.value = "3/3 解析网关信息..."
 
                     // 本地按标记切分段落解析
                     fun read(name: String): String =
@@ -395,7 +407,7 @@ class GatewayDetailViewModel(
                     val mqttJson = extractJsonText(section("MQTT")) ?: "{}"
                     val productJson = extractJsonText(section("PRODUCT")) ?: "{}"
                     fun jf(json: String, field: String): String =
-                        Regex("\"$field\":\"([^\"]+)\"").find(json)?.groupValues?.get(1) ?: ""
+                        Regex("\"$field\":\\s*\"?([^\",}]+)\"?").find(json)?.groupValues?.get(1)?.trim() ?: ""
 
                     // 文件没到（差网络 TFTP 丢包）→ 自动重试一次
                     if (infoRaw.isBlank() && allowRetry) {
@@ -432,6 +444,7 @@ class GatewayDetailViewModel(
                 _plcInfoError.value = "获取失败: ${e.message}"
             } finally {
                 _plcInfoLoading.value = false
+                _plcLoadStatus.value = ""
             }
         }
     }
