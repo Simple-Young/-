@@ -86,14 +86,24 @@ class LanScanner {
         return (1..254).map { "$prefix.$it" }.filterNot { it == localIp }
     }
 
-    suspend fun scan(localIp: String, ports: List<PortInfo> = DEFAULT_PORTS) {
+    suspend fun scan(localIp: String, ports: List<PortInfo> = DEFAULT_PORTS) =
+        scanSubnet(localIp.substringBeforeLast('.'), ports, excludeIp = localIp)
+
+    /**
+     * 扫指定网段（可手动输入）。模拟器（10.0.2.x）或多网卡手机上本机 IP 与目标网段不一致时使用。
+     */
+    suspend fun scanSubnet(
+        prefix: String,
+        ports: List<PortInfo> = DEFAULT_PORTS,
+        excludeIp: String? = null,
+    ) {
         if (_state.value == ScanState.SCANNING) return
         _devices.value = emptyList()
         _progress.value = 0f
         cancelled = false
         _state.value = ScanState.SCANNING
 
-        val hosts = subnetHosts(localIp)
+        val hosts = (1..254).map { "$prefix.$it" }.filterNot { it == excludeIp }
         withContext(Dispatchers.IO) {
             coroutineScope {
                 val semaphore = Semaphore(PARALLELISM)
