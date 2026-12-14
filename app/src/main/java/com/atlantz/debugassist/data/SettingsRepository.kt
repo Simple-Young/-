@@ -163,7 +163,7 @@ class SettingsRepository(private val context: Context) {
     fun httpPort(): Flow<Int> = context.dataStore.data.map { it[Keys.HTTP_PORT] ?: 8080 }
     fun httpEnabled(): Flow<Boolean> = context.dataStore.data.map { it[Keys.HTTP_ENABLED] ?: false }
     fun routerPassword(): Flow<String> = context.dataStore.data.map {
-        it[Keys.ROUTER_PASSWORD]?.takeIf(String::isNotBlank) ?: "wxjy8888"
+        it[Keys.ROUTER_PASSWORD]?.takeIf(String::isNotBlank) ?: "12345678"
     }
     fun brokerPort(): Flow<Int> = context.dataStore.data.map { it[Keys.BROKER_PORT] ?: 1883 }
 

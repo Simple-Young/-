@@ -350,19 +350,17 @@ fun CommandScreen() {
             }
             // PLC / 四寸屏：经 MQTT 接在 zigbee 中枢网关上，命令发中枢 broker 按 topic 路由
             val ip = registry.sessions.value
-                .firstOrNull { it.type == GwType.ZIGBEE }?.ip ?: "192.168.31.201"
+                .firstOrNull { it.type == GwType.ZIGBEE }?.ip
+                ?: (com.atlantz.debugassist.util.NetUtil.localIpv4Addresses().firstOrNull()
+                    ?.substringBeforeLast('.') ?: "192.168.31") + ".201"
             scope.launch {
                 status = "连接中枢网关 broker $ip:1883 ..."
-                wrapper.connect(ip, 1883, null, null)
-                val deadline = System.currentTimeMillis() + 8000
-                while (wrapper.state.value == MqttClientState.CONNECTING && System.currentTimeMillis() < deadline) {
-                    kotlinx.coroutines.delay(200)
-                }
-                if (wrapper.state.value != MqttClientState.CONNECTED) {
+                val w = com.atlantz.debugassist.net.gateway.HubMqttConnection.ensure(ip)
+                if (w == null) {
                     status = "连接网关 broker 失败"; return@launch
                 }
-                wrapper.publishRaw(topic, payload, qos = 1)
-                status = "已发布到网关 broker $topic（实测网关不消费本地 broker 命令，正式下发请用云端）"
+                w.publishRaw(topic, payload, qos = 1)
+                status = "已发布到网关 broker $ip:1883 → $topic"
             }
         } else {
             // 云端 HTTP API（网页版同款）：POST {clientId, topic, message}

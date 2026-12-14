@@ -82,7 +82,8 @@ fun OtaUpgradeDialog(
     var channel by rememberSaveable { mutableStateOf("formal") }
     var status by rememberSaveable { mutableStateOf("") }
 
-    val wrapper = remember { MqttClientWrapper() }
+    // 全局常驻 hub MQTT 连接（扫描发现 zigbee 网关时已自动连上，发送时直接复用）
+    val wrapper = com.atlantz.debugassist.net.gateway.HubMqttConnection.wrapper
     val mqttState by wrapper.state.collectAsState()
 
     // SAF 选文件：复制到 OTA HTTP 根目录并生成下载地址
@@ -142,17 +143,13 @@ fun OtaUpgradeDialog(
             if (channel == "local") {
                 val hubIp = registry.sessions.value
                     .firstOrNull { it.type == com.atlantz.debugassist.net.scan.GwType.ZIGBEE }?.ip
-                    ?: "192.168.31.201"
+                    ?: (NetUtil.localIpv4Addresses().firstOrNull()?.substringBeforeLast('.') ?: "192.168.31") + ".201"
                 status = "连接中枢网关 broker $hubIp:1883 ..."
-                wrapper.connect(hubIp, 1883, null, null)
-                val deadline = System.currentTimeMillis() + 8000
-                while (wrapper.state.value == MqttClientState.CONNECTING &&
-                    System.currentTimeMillis() < deadline
-                ) kotlinx.coroutines.delay(200)
-                if (wrapper.state.value != MqttClientState.CONNECTED) {
+                val w = com.atlantz.debugassist.net.gateway.HubMqttConnection.ensure(hubIp)
+                if (w == null) {
                     status = "连接中枢网关 broker 失败，可改用云端通道"; return@launch
                 }
-                wrapper.publishRaw(topic, message.toString(), qos = 1)
+                w.publishRaw(topic, message.toString(), qos = 1)
                 status = "OTA 命令已发布到 $topic"
             } else {
                 status = "云端下发中..."

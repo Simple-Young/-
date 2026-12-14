@@ -11,6 +11,7 @@ import com.atlantz.debugassist.util.NetUtil
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -40,6 +41,12 @@ class GatewayViewModel : ViewModel() {
         if (ip.isBlank()) return
         scanJob = viewModelScope.launch {
             scanner.scan(_localIp.value)
+            // 扫到 zigbee 中枢网关就自动连接：SSH（工具页用）+ MQTT broker（直连下发/OTA 共用常驻连接）
+            scanner.devices.value.firstOrNull { it.gwType == com.atlantz.debugassist.net.scan.GwType.ZIGBEE }
+                ?.let { dev ->
+                    com.atlantz.debugassist.net.gateway.DeviceConnector.connect(dev.ip, com.atlantz.debugassist.net.scan.GwType.ZIGBEE)
+                    launch { com.atlantz.debugassist.net.gateway.HubMqttConnection.ensure(dev.ip) }
+                }
             // ARP 表在 Android 10+ 对 app 不可读，用网关 UDP 心跳补 MAC
             // （zigbee 每秒广播，手机接收时好时坏，持续监听随到随补）
             discovery.start()
@@ -50,18 +57,25 @@ class GatewayViewModel : ViewModel() {
             }
             // 登记 MQTT 客户端页的可连接 broker（zigbee 网关优先展示）
             com.atlantz.debugassist.net.gateway.MqttBrokerRegistry.updateFromDevices(scanner.devices.value)
-            // 路由器 API 补全设备 MAC + 连接方式（有线/2.4G/5G）；网络请求须在 IO 线程
+            // 路由器 API 补全设备 MAC + 连接方式（有线/2.4G/5G）；网络请求须在 IO 线程。
+            // 优先缓存 token（记住登录状态），失效则用保存的管理密码自动登录
             val routerDevs: List<com.atlantz.debugassist.net.router.MiWifiClient.RouterDevice> =
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                     val routerIp = _localIp.value.substringBeforeLast('.') + ".1"
-                    val token = com.atlantz.debugassist.net.router.MiWifiClient.login(routerIp, "wxjy8888")
-                        ?: return@withContext mutableListOf<com.atlantz.debugassist.net.router.MiWifiClient.RouterDevice>()
-                    com.atlantz.debugassist.net.router.MiWifiClient.deviceList(routerIp, token)
+                    val settings = com.atlantz.debugassist.DebugAssistApp.get().settings
+                    var d = com.atlantz.debugassist.net.router.MiWifiClient.devicesWithCache(routerIp)
+                    if (d == null) {
+                        val pwd = settings.routerPassword().first()
+                        if (com.atlantz.debugassist.net.router.MiWifiClient.login(routerIp, pwd) != null) {
+                            d = com.atlantz.debugassist.net.router.MiWifiClient.devicesWithCache(routerIp)
+                        }
+                    }
+                    d ?: emptyList()
                 }
             if (routerDevs.isNotEmpty()) {
                 val byIp = HashMap<String, Pair<String, String>>()
                 for (d in routerDevs) {
-                    byIp[d.ip] = Pair(d.mac, com.atlantz.debugassist.net.router.MiWifiClient.typeLabel(d.type))
+                    for (ip in d.ips) byIp[ip] = Pair(d.mac, d.conn)
                 }
                 scanner.enrichWithRouterInfo(byIp)
             }

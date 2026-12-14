@@ -162,6 +162,22 @@ class LanScanner {
                 connType = conn.ifBlank { null },
             )
         }
+        // PLC 中枢网关的 MQTT clientId = 它的有线 MAC（去冒号，即 mqtt.info 的 clientId）。
+        // 双网卡两个 IP（有线/无线）都登记同一个 clientId，升级命令不再缺 clientId
+        val typeOf = { mac: String ->
+            com.atlantz.debugassist.net.router.MiWifiClient.deviceTypeOfMac(mac)
+        }
+        val wiredMac = routerDevices.values
+            .firstOrNull { typeOf(it.first) == "PLC中枢网关(有线)" }?.first
+        if (wiredMac != null) {
+            val reg = com.atlantz.debugassist.net.gateway.GatewaySessionRegistry
+            routerDevices.forEach { (ip, pair) ->
+                if (typeOf(pair.first).startsWith("PLC中枢网关")) {
+                    reg.setClientId(ip, wiredMac.replace(":", "").uppercase())
+                    reg.setMac(ip, pair.first.uppercase())
+                }
+            }
+        }
     }
 
     private fun readIpNeigh(): Map<String, String> {

@@ -964,6 +964,7 @@ private fun PlcInfoTab(vm: GatewayDetailViewModel) {
     val devices by vm.plcDevices.collectAsState()
     val registry = com.atlantz.debugassist.net.gateway.GatewaySessionRegistry
     val clientIds by registry.clientIds.collectAsState()
+    val models by registry.models.collectAsState()
     val versions by registry.versions.collectAsState()
     var otaTarget by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<OtaTarget?>(null) }
     val gatewayMacP = clientIds[vm.ip] ?: ""
@@ -1007,6 +1008,35 @@ private fun PlcInfoTab(vm: GatewayDetailViewModel) {
             Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
         }
 
+        // 固件升级入口不依赖网关信息加载：MAC/model/version 从 UDP 心跳注册表取（连接后几秒就有），
+        // 全部缺失时回退 PLC 默认值，避免等 TFTP 拉完信息才能升级
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("网关固件升级（MQTT 直连）", style = MaterialTheme.typography.titleSmall)
+                OutlinedButton(onClick = {
+                    val mqttModel = models[vm.ip] ?: info?.model ?: "zhiju.gateway.pp2"
+                    otaTarget = OtaTarget(
+                        targetMac = gatewayMacP,
+                        targetModel = mqttModel,
+                        parentMac = "",
+                        gatewayMac = gatewayMacP,
+                        gatewayModel = mqttModel,
+                        vendor = "zhiju",
+                        zigbeeProto = false,
+                        defaultVersion = versions[vm.ip] ?: info?.version ?: "",
+                        defaultType = "app",
+                    )
+                }) { Text("升级网关固件") }
+                if (gatewayMacP.isBlank()) {
+                    Text(
+                        "提示：MAC 未知（心跳未收到），稍等几秒或点「刷新」后再升级。",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.outline,
+                    )
+                }
+            }
+        }
+
         info?.let { o ->
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1015,26 +1045,6 @@ private fun PlcInfoTab(vm: GatewayDetailViewModel) {
                     InfoLine("厂商", o.vendor)
                     InfoLine("版本号", o.version)
                     InfoLine("子设备数", "${devices.size}")
-                    OutlinedButton(onClick = {
-                        otaTarget = OtaTarget(
-                            targetMac = gatewayMacP,
-                            targetModel = o.model,
-                            parentMac = "",
-                            gatewayMac = gatewayMacP,
-                            gatewayModel = o.model,
-                            vendor = "zhiju",
-                            zigbeeProto = false,
-                            defaultVersion = versions[vm.ip] ?: o.version,
-                            defaultType = "app",
-                        )
-                    }) { Text("网关固件升级（MQTT 直连）") }
-                    if (gatewayMacP.isBlank()) {
-                        Text(
-                            "提示：MAC 未知时请先点「刷新」加载网关信息。",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.outline,
-                        )
-                    }
                 }
             }
 

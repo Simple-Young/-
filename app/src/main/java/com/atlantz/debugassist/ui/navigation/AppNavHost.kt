@@ -146,7 +146,21 @@ fun AppScaffold() {
             modifier = Modifier.padding(padding),
         ) {
             composable(Dest.GATEWAY.route) {
-                GatewayScreen()
+                GatewayScreen(
+                    onOpenRouter = { routerIp ->
+                        navController.navigate("router_devices?ip=$routerIp")
+                    },
+                )
+            }
+            composable(
+                route = "router_devices?ip={ip}",
+                arguments = listOf(
+                    navArgument("ip") { type = NavType.StringType },
+                ),
+            ) { entry ->
+                com.atlantz.debugassist.ui.router.RouterDevicesScreen(
+                    routerIp = entry.arguments?.getString("ip") ?: "",
+                )
             }
             composable(
                 route = "gateway_detail?ip={ip}&type={type}",
