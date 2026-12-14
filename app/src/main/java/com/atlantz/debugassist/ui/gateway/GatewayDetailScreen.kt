@@ -1605,6 +1605,7 @@ private fun PlcInfoTab(vm: GatewayDetailViewModel) {
         )
     }
     val loading by vm.plcInfoLoading.collectAsState()
+    val loadStatus by vm.plcLoadStatus.collectAsState()
     val error by vm.plcInfoError.collectAsState()
 
     androidx.compose.runtime.LaunchedEffect(Unit) {
@@ -1628,6 +1629,14 @@ private fun PlcInfoTab(vm: GatewayDetailViewModel) {
             OutlinedButton(onClick = { vm.loadPlcGatewayInfo(force = true) }, enabled = !loading) {
                 Text(if (loading) "加载中..." else "刷新")
             }
+        }
+        if (loading) {
+            androidx.compose.material3.LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            Text(
+                loadStatus.ifBlank { "加载中..." },
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
         error?.let {
             Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
