@@ -340,7 +340,7 @@ class GatewayDetailViewModel(
             _plcInfoError.value = null
             try {
                 stopPlcLogStream()
-                _plcLoadStatus.value = "1/3 连接网关（telnet）..."
+                _plcLoadStatus.value = "1/3 下发采集命令..."
                 val phoneIp = com.atlantz.debugassist.util.NetUtil.localIpv4Addresses().firstOrNull()
                     ?: throw IllegalStateException("手机无局域网 IP")
                 val ctx = DebugAssistApp.get()
@@ -364,10 +364,36 @@ class GatewayDetailViewModel(
                         "echo ===PRODUCT===; cat /customer/jinyun/product.info 2>/dev/null; " +
                         "} > /tmp/gw_info.txt 2>/dev/null; " +
                         "tftp -b 4096 -p -l /tmp/gw_info.txt $phoneIp $tftpPort"
-                    val all = com.atlantz.debugassist.net.telnet.TelnetSessionManager.oneShotBatch(
-                        ip, telnetPort(), cred.user, cred.password, listOf(combined),
-                        collectMs = 15000,
-                    ) ?: throw IllegalStateException("Telnet 会话失败")
+
+                    // 优先复用详情页已登录的 telnet 会话（PLC telnetd 单会话，
+                    // oneShotBatch 会另开连接互踢）；会话不可用才回退一次性连接
+                    var sent = false
+                    val sessionOk =
+                        telnet.state.value == com.atlantz.debugassist.net.telnet.TelnetState.CONNECTED &&
+                        telnet.loggedIn.value
+                    if (sessionOk) {
+                        telnet.send(combined)
+                        sent = true
+                    } else {
+                        // 等详情页的自动连接完成登录（最多 10 秒）
+                        val deadline = System.currentTimeMillis() + 10_000
+                        while (System.currentTimeMillis() < deadline) {
+                            if (telnet.state.value == com.atlantz.debugassist.net.telnet.TelnetState.CONNECTED &&
+                                telnet.loggedIn.value
+                            ) {
+                                telnet.send(combined)
+                                sent = true
+                                break
+                            }
+                            delay(300)
+                        }
+                    }
+                    if (!sent) {
+                        val all = com.atlantz.debugassist.net.telnet.TelnetSessionManager.oneShotBatch(
+                            ip, telnetPort(), cred.user, cred.password, listOf(combined),
+                            collectMs = 15000,
+                        ) ?: throw IllegalStateException("Telnet 会话失败")
+                    }
 
                     // 等待文本文件到达
                     val expectNames = listOf("gw_info.txt")
