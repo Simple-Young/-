@@ -52,6 +52,7 @@ class SettingsRepository(private val context: Context) {
         val HTTP_PORT = intPreferencesKey("http_port")
         val HTTP_ENABLED = booleanPreferencesKey("http_enabled")
         val ROUTER_PASSWORD = stringPreferencesKey("router_password")
+        val UPDATE_URL = stringPreferencesKey("update_url")
         val BROKER_PORT = intPreferencesKey("broker_port")
 
         // Per-device saved credentials: key "device_cred:<ip>" -> JSON {user, password}
@@ -173,6 +174,13 @@ class SettingsRepository(private val context: Context) {
     suspend fun setHttpPort(port: Int) = context.dataStore.edit { it[Keys.HTTP_PORT] = port }
     suspend fun setHttpEnabled(enabled: Boolean) = context.dataStore.edit { it[Keys.HTTP_ENABLED] = enabled }
     suspend fun setRouterPassword(pwd: String) = context.dataStore.edit { it[Keys.ROUTER_PASSWORD] = pwd }
+
+    /** 检查更新的版本清单地址（JSON：versionName/apkUrl/notes）。 */
+    fun updateUrl(): Flow<String> = context.dataStore.data.map {
+        it[Keys.UPDATE_URL]?.takeIf(String::isNotBlank) ?: ""
+    }
+
+    suspend fun setUpdateUrl(url: String) = context.dataStore.edit { it[Keys.UPDATE_URL] = url }
     suspend fun setBrokerPort(port: Int) = context.dataStore.edit { it[Keys.BROKER_PORT] = port }
 
     private fun defaultRoot(): String = defaultRoot(context)

@@ -14,7 +14,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Devices
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Router
@@ -56,7 +56,6 @@ import com.atlantz.debugassist.net.gateway.GatewaySessionRegistry
 import com.atlantz.debugassist.net.scan.GwType
 import com.atlantz.debugassist.ui.gateway.GatewayDetailScreen
 import com.atlantz.debugassist.ui.gateway.GatewayScreen
-import com.atlantz.debugassist.ui.gateway.GatewaysScreen
 import com.atlantz.debugassist.ui.mqtt.MqttClientScreen
 import com.atlantz.debugassist.ui.ssh.SshScreen
 import com.atlantz.debugassist.ui.telnet.TelnetScreen
@@ -64,9 +63,9 @@ import kotlinx.coroutines.launch
 
 enum class Dest(val route: String, val label: String, val icon: ImageVector) {
     GATEWAY("gateway", "设备扫描", Icons.Filled.Router),
-    GATEWAYS("gateways", "已连接网关", Icons.Filled.Devices),
     MQTT("mqtt", "MQTT 客户端", Icons.Filled.SubdirectoryArrowRight),
     BROKER("broker", "命令下发", Icons.Filled.Storage),
+    ABOUT("about", "关于", Icons.Filled.Info),
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -106,7 +105,7 @@ fun AppScaffold() {
         Scaffold(
             topBar = {
                 TopAppBar(
-                    title = { Text("调试助手") },
+                    title = {},
                     navigationIcon = {
                         IconButton(onClick = { scope.launch { drawerState.open() } }) {
                             Icon(Icons.Filled.Menu, contentDescription = "菜单")
@@ -126,17 +125,6 @@ fun AppScaffold() {
                                 if (dest == Dest.GATEWAY) {
                                     // 从详情页点「设备扫描」：直接弹回扫描页
                                     navController.popBackStack(Dest.GATEWAY.route, inclusive = false, saveState = true)
-                                } else if (dest == Dest.GATEWAYS) {
-                                    // 从详情页点「已连接网关」：直接弹回该页
-                                    navController.popBackStack(Dest.GATEWAYS.route, inclusive = false, saveState = true)
-                                    if (navController.currentDestination?.route != Dest.GATEWAYS.route) {
-                                        // 栈里没有该页（如从扫描页直接进详情）→ 正常导航
-                                        navController.navigate(Dest.GATEWAYS.route) {
-                                            popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-                                            launchSingleTop = true
-                                            restoreState = true
-                                        }
-                                    }
                                 } else {
                                     navController.navigate(dest.route) {
                                         popUpTo(navController.graph.findStartDestination().id) {
@@ -193,20 +181,8 @@ fun AppScaffold() {
                     type = type,
                 )
             }
-            composable(Dest.GATEWAYS.route) {
-                GatewaysScreen(onOpenGateway = { ip, type ->
-                    // 已在该详情页 → 先弹栈再重新进入（刷新详情页）
-                    if (currentDestination?.route == "gateway_detail?ip={ip}&type={type}" &&
-                        backStackEntry?.arguments?.getString("ip") == ip
-                    ) {
-                        navController.popBackStack(Dest.GATEWAYS.route, inclusive = false)
-                    }
-                    navController.navigate("gateway_detail?ip=$ip&type=${type.name}") {
-                        launchSingleTop = true
-                    }
-                })
-            }
             composable(Dest.MQTT.route) { MqttClientScreen() }
+            composable(Dest.ABOUT.route) { com.atlantz.debugassist.ui.about.AboutScreen() }
             composable(Dest.BROKER.route) { com.atlantz.debugassist.ui.command.CommandScreen() }
 
             // SSH / Telnet are reached from gateway scan results, with host prefilled.
@@ -251,9 +227,6 @@ private fun GatewayDrawer(
     val scope = rememberCoroutineScope()
 
     LazyColumn(modifier = Modifier.padding(8.dp)) {
-        item {
-            Text("调试助手", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(12.dp))
-        }
         items(Dest.entries.toList()) { dest ->
             Row(
                 modifier = Modifier
