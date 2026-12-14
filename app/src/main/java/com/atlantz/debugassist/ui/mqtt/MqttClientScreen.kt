@@ -59,6 +59,12 @@ private fun codeOf(payload: String): String {
     return ""
 }
 
+/** 从 payload 提取 messageType 字段。 */
+private fun messageTypeOf(payload: String): String {
+    val root = runCatching { org.json.JSONObject(payload) }.getOrNull() ?: return ""
+    return root.optString("messageType")
+}
+
 /**
  * MQTT 日志页：自动连 zigbee 中枢网关 broker 并订阅 #，
  * 显示全部收到的消息，可按 topic 里的 MAC / payload 的 code 筛选。
@@ -72,6 +78,7 @@ fun MqttClientScreen() {
 
     var macFilter by rememberSaveable { mutableStateOf("") }
     var codeFilter by rememberSaveable { mutableStateOf("") }
+    var msgTypeFilter by rememberSaveable { mutableStateOf("") }
 
     // 进入页面兜底连接（扫描页没跑过也能看日志）
     LaunchedEffect(sessions.map { it.ip }) {
@@ -87,10 +94,14 @@ fun MqttClientScreen() {
     val codes = remember2(messages) {
         messages.mapNotNull { m -> codeOf(m.payload).takeIf { it.isNotBlank() } }.distinct()
     }
+    val msgTypes = remember2(messages) {
+        messages.mapNotNull { m -> messageTypeOf(m.payload).takeIf { it.isNotBlank() } }.distinct()
+    }
 
     val filtered = messages.reversed().filter { e ->
         (macFilter.isBlank() || e.topic.uppercase().contains(macFilter.uppercase())) &&
-            (codeFilter.isBlank() || codeOf(e.payload).equals(codeFilter, ignoreCase = true))
+            (codeFilter.isBlank() || codeOf(e.payload).equals(codeFilter, ignoreCase = true)) &&
+            (msgTypeFilter.isBlank() || messageTypeOf(e.payload).equals(msgTypeFilter, ignoreCase = true))
     }
 
     Column(modifier = Modifier.fillMaxSize().padding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -170,6 +181,25 @@ fun MqttClientScreen() {
                     selected = codeFilter.equals(c, ignoreCase = true),
                     onClick = { codeFilter = if (codeFilter.equals(c, true)) "" else c },
                     label = { Text(c, style = MaterialTheme.typography.labelSmall) },
+                )
+            }
+        }
+
+        // messageType 筛选
+        Text("按 messageType 筛选", style = MaterialTheme.typography.titleSmall)
+        androidx.compose.foundation.layout.FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            FilterChip(
+                selected = msgTypeFilter.isBlank(),
+                onClick = { msgTypeFilter = "" },
+                label = { Text("全部", style = MaterialTheme.typography.labelSmall) },
+            )
+            msgTypes.take(8).forEach { t ->
+                FilterChip(
+                    selected = msgTypeFilter.equals(t, ignoreCase = true),
+                    onClick = { msgTypeFilter = if (msgTypeFilter.equals(t, true)) "" else t },
+                    label = { Text(t, style = MaterialTheme.typography.labelSmall) },
                 )
             }
         }
