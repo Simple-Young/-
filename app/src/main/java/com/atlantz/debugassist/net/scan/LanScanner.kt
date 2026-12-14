@@ -65,6 +65,21 @@ class LanScanner {
         )
         const val TIMEOUT_MS = 300
         const val PARALLELISM = 128
+
+        /** 现场网关 MAC 前缀（主识别依据）：zigbee / PLC有线 / PLC无线。 */
+        private val GATEWAY_MAC_PREFIXES = listOf("C49894", "4C5A00", "1020BA")
+
+        /**
+         * 扫描页可见性：只显示路由器、zigbee 中枢网关、PLC 中枢网关，
+         * 其余设备（含 3.5 寸屏、SSH/MQTT 杂项）隐藏。
+         * 网关识别以 MAC 前缀为主，端口指纹（zigbee=22+1883、PLC=23+1883）兜底。
+         */
+        fun visible(d: ScannedDevice): Boolean {
+            if (d.isRouter) return true
+            if (d.gwType != GwType.GENERIC) return true
+            val mac = d.mac?.replace(":", "")?.uppercase() ?: return false
+            return GATEWAY_MAC_PREFIXES.any { mac.startsWith(it) }
+        }
     }
 
     private val _state = MutableStateFlow(ScanState.IDLE)

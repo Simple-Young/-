@@ -45,7 +45,9 @@ fun GatewayScreen(
     // 切换 Wi-Fi/网络后回到本页时刷新本机 IP
     androidx.compose.runtime.LaunchedEffect(Unit) { vm.refreshLocalIp() }
 
-    val devices by vm.devices.collectAsState()
+    val devicesAll by vm.devices.collectAsState()
+    // 只显示路由器 / zigbee / PLC 网关（MAC 前缀 + 端口指纹识别），其他设备隐藏
+    val devices = devicesAll.filter { com.atlantz.debugassist.net.scan.LanScanner.visible(it) }
     val progress by vm.progress.collectAsState()
     val localIp by vm.localIp.collectAsState()
     val routerIp = localIp.substringBeforeLast('.') + ".1"
