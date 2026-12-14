@@ -359,8 +359,6 @@ class GatewayDetailViewModel(
                         "echo ===VER===; grep -aom1 'LME_V[0-9.]*' /customer/jinyun/plcp_run 2>/dev/null; " +
                         "echo ===MQTT===; cat /customer/jinyun/mqtt.info 2>/dev/null; " +
                         "echo ===PRODUCT===; cat /customer/jinyun/product.info 2>/dev/null; " +
-                        "echo ===WIFI===; grep -E 'ssid=' /customer/jinyun/wifi/wpa_supplicant.conf 2>/dev/null; " +
-                        "echo ===IF===; ifconfig wlan0 2>/dev/null; ifconfig eth0 2>/dev/null; " +
                         "} > /tmp/gw_info.txt 2>/dev/null; " +
                         "tftp -b 4096 -p -l /tmp/gw_info.txt $phoneIp $tftpPort"
                     val all = com.atlantz.debugassist.net.telnet.TelnetSessionManager.oneShotBatch(
@@ -399,14 +397,6 @@ class GatewayDetailViewModel(
                     fun jf(json: String, field: String): String =
                         Regex("\"$field\":\"([^\"]+)\"").find(json)?.groupValues?.get(1) ?: ""
 
-                    val wifiRaw = section("WIFI")
-                    val ssid = Regex("ssid=\"([^\"]+)\"").find(wifiRaw)?.groupValues?.get(1) ?: ""
-                    val ifRaw = section("IF")
-                    val wifiIp = Regex("wlan0[\\s\\S]*?inet addr:([0-9.]+)").find(ifRaw)?.groupValues?.get(1) ?: ""
-                    val wifiMac = Regex("wlan0[\\s\\S]*?HWaddr ([0-9A-F:]+)").find(ifRaw)?.groupValues?.get(1) ?: ""
-                    val ethIp = Regex("eth0[\\s\\S]*?inet addr:([0-9.]+)").find(ifRaw)?.groupValues?.get(1) ?: ""
-                    val ethMac = Regex("eth0[\\s\\S]*?HWaddr ([0-9A-F:]+)").find(ifRaw)?.groupValues?.get(1) ?: ""
-
                     // 文件没到（差网络 TFTP 丢包）→ 自动重试一次
                     if (infoRaw.isBlank() && allowRetry) {
                         _plcInfoError.value = "加载失败（网络质量差，传输丢包），自动重试..."
@@ -429,7 +419,6 @@ class GatewayDetailViewModel(
                             mosquittoLines = emptyList(),
                         )
                         _plcInfo.value = info
-                        _plcWifi.value = PlcWifiInfo(ssid, wifiIp, wifiMac, ethIp, ethMac)
                         com.atlantz.debugassist.net.gateway.GatewayInfoCache.plcInfo = info
                         com.atlantz.debugassist.net.gateway.GatewayInfoCache.plcWifi = _plcWifi.value
                         com.atlantz.debugassist.net.gateway.GatewaySessionRegistry.setClientId(ip, info.mqttClientId)
