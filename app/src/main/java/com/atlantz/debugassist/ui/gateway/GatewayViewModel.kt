@@ -28,28 +28,19 @@ class GatewayViewModel : ViewModel() {
     private val _localIp = MutableStateFlow(NetUtil.localIpv4Addresses().firstOrNull() ?: "")
     val localIp: StateFlow<String> = _localIp
 
-    /** 扫描网段前缀（如 192.168.31），默认按本机 IP 推导，可手动改（模拟器/多网卡场景）。 */
-    private val _scanPrefix = MutableStateFlow(_localIp.value.substringBeforeLast('.'))
-    val scanPrefix: StateFlow<String> = _scanPrefix
-
     private var scanJob: Job? = null
 
     /** 切换 Wi-Fi/网络后刷新本机 IP（页面重新进入时也会调用）。 */
     fun refreshLocalIp() {
         _localIp.value = NetUtil.localIpv4Addresses().firstOrNull() ?: ""
-        if (_scanPrefix.value.isBlank()) _scanPrefix.value = _localIp.value.substringBeforeLast('.')
-    }
-
-    fun setScanPrefix(prefix: String) {
-        _scanPrefix.value = prefix.trim()
     }
 
     fun startScan() {
         refreshLocalIp()
-        val prefix = _scanPrefix.value
-        if (prefix.isBlank()) return
+        val ip = _localIp.value
+        if (ip.isBlank()) return
         scanJob = viewModelScope.launch {
-            scanner.scanSubnet(prefix)
+            scanner.scan(ip)
             // 扫到 zigbee 中枢网关就自动连接：SSH（工具页用）+ MQTT broker（直连下发/OTA 共用常驻连接）
             scanner.devices.value.firstOrNull { it.gwType == com.atlantz.debugassist.net.scan.GwType.ZIGBEE }
                 ?.let { dev ->
@@ -70,7 +61,7 @@ class GatewayViewModel : ViewModel() {
             // 优先缓存 token（记住登录状态），失效则用保存的管理密码自动登录
             val routerDevs: List<com.atlantz.debugassist.net.router.MiWifiClient.RouterDevice> =
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    val routerIp = "$prefix.1"
+                    val routerIp = _localIp.value.substringBeforeLast('.') + ".1"
                     val settings = com.atlantz.debugassist.DebugAssistApp.get().settings
                     var d = com.atlantz.debugassist.net.router.MiWifiClient.devicesWithCache(routerIp)
                     if (d == null) {

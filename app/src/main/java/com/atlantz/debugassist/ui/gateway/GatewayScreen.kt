@@ -48,8 +48,7 @@ fun GatewayScreen(
     val devices by vm.devices.collectAsState()
     val progress by vm.progress.collectAsState()
     val localIp by vm.localIp.collectAsState()
-    val scanPrefix by vm.scanPrefix.collectAsState()
-    val routerIp = scanPrefix.ifBlank { localIp.substringBeforeLast('.') } + ".1"
+    val routerIp = localIp.substringBeforeLast('.') + ".1"
 
     Column(modifier = Modifier.fillMaxSize().padding(8.dp)) {
         Row(
@@ -60,21 +59,9 @@ fun GatewayScreen(
             Column(modifier = Modifier.weight(1f)) {
                 Text("设备扫描", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "本机: $localIp" + if (localIp.isBlank()) "（无网络）" else "",
+                    "本机: $localIp" + if (localIp.isBlank()) "（无网络）" else "，网段 /24",
                     style = MaterialTheme.typography.labelSmall,
                 )
-                // 扫描网段可手动改（模拟器 NAT 网段/多网卡与本机 IP 不一致时）
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("网段 ", style = MaterialTheme.typography.labelSmall)
-                    OutlinedTextField(
-                        value = scanPrefix,
-                        onValueChange = { vm.setScanPrefix(it) },
-                        placeholder = { Text(localIp.substringBeforeLast('.'), style = MaterialTheme.typography.labelSmall) },
-                        modifier = Modifier.weight(1f).height(52.dp),
-                        singleLine = true,
-                        textStyle = MaterialTheme.typography.labelMedium,
-                    )
-                }
             }
             when (state) {
                 ScanState.SCANNING -> OutlinedButton(onClick = { vm.stopScan() }) { Text("停止") }
