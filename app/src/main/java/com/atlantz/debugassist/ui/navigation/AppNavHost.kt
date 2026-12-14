@@ -112,8 +112,6 @@ fun AppScaffold() {
                 )
             },
             bottomBar = {
-                Column {
-                ConnectedGatewaysBar(navController)
                 NavigationBar {
                     Dest.entries.forEach { dest ->
                         val selected = currentDestination?.hierarchy?.any {
@@ -139,7 +137,27 @@ fun AppScaffold() {
                             label = { Text(dest.label) },
                         )
                     }
-                }
+                    // 已连接网关作为动态 Tab 显示在底部导航栏末尾
+                    val sessions by GatewaySessionRegistry.sessions.collectAsState()
+                    val clientIds by GatewaySessionRegistry.clientIds.collectAsState()
+                    sessions.asReversed().take(3).forEach { s ->
+                        val sshState by s.ssh.state.collectAsState()
+                        val telnetState by s.telnet.state.collectAsState()
+                        val connected = sshState == com.atlantz.debugassist.net.ssh.SshState.CONNECTED ||
+                            telnetState == com.atlantz.debugassist.net.telnet.TelnetState.CONNECTED
+                        val cid = clientIds[s.ip] ?: s.ip
+                        NavigationBarItem(
+                            selected = currentDestination?.route == "gateway_detail?ip={ip}&type={type}" &&
+                                backStackEntry?.arguments?.getString("ip") == s.ip,
+                            onClick = {
+                                navController.navigate("gateway_detail?ip=${s.ip}&type=${s.type.name}") {
+                                    launchSingleTop = true
+                                }
+                            },
+                            icon = { Icon(Icons.Filled.Router, contentDescription = cid) },
+                            label = { Text(cid.takeLast(6), maxLines = 1) },
+                        )
+                    }
                 }
             },
         ) { padding ->
@@ -303,79 +321,6 @@ private fun GatewayDrawer(
                     }
                     TextButton(onClick = { scope.launch { GatewaySessionRegistry.disconnect(s.ip) } }) {
                         Text("断开")
-                    }
-                }
-            }
-        }
-    }
-}
-
-/** 底部常驻「已连接网关」栏：所有页面可见，点击进详情页。 */
-@Composable
-private fun ConnectedGatewaysBar(navController: androidx.navigation.NavController) {
-    val sessions by GatewaySessionRegistry.sessions.collectAsState()
-    if (sessions.isEmpty()) return
-    val clientIds by GatewaySessionRegistry.clientIds.collectAsState()
-    val macs by GatewaySessionRegistry.macs.collectAsState()
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Text(
-            "已连接网关 (${sessions.size})",
-            style = MaterialTheme.typography.labelSmall,
-            modifier = Modifier.padding(start = 16.dp, top = 4.dp),
-        )
-        LazyRow(
-            modifier = Modifier.fillMaxWidth(),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            items(sessions.asReversed(), key = { it.ip }) { s ->
-                val sshState by s.ssh.state.collectAsState()
-                val telnetState by s.telnet.state.collectAsState()
-                val connected = sshState == com.atlantz.debugassist.net.ssh.SshState.CONNECTED ||
-                    telnetState == com.atlantz.debugassist.net.telnet.TelnetState.CONNECTED
-                val connecting = sshState == com.atlantz.debugassist.net.ssh.SshState.CONNECTING ||
-                    telnetState == com.atlantz.debugassist.net.telnet.TelnetState.CONNECTING
-                Card(
-                    modifier = Modifier.clickable {
-                        navController.navigate("gateway_detail?ip=${s.ip}&type=${s.type.name}")
-                    },
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        androidx.compose.foundation.layout.Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .background(
-                                    when {
-                                        connected -> MaterialTheme.colorScheme.primary
-                                        connecting -> MaterialTheme.colorScheme.tertiary
-                                        else -> MaterialTheme.colorScheme.outline
-                                    }
-                                ),
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Column {
-                            Text(
-                                clientIds[s.ip] ?: macs[s.ip] ?: s.ip,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontFamily = FontFamily.Monospace,
-                            )
-                            Text(
-                                when {
-                                    connected -> "已连接"
-                                    connecting -> "连接中"
-                                    else -> "已断开"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = when {
-                                    connected -> MaterialTheme.colorScheme.primary
-                                    connecting -> MaterialTheme.colorScheme.tertiary
-                                    else -> MaterialTheme.colorScheme.outline
-                                },
-                            )
-                        }
                     }
                 }
             }
