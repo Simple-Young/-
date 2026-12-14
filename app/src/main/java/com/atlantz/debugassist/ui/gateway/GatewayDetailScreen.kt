@@ -67,11 +67,11 @@ fun GatewayDetailScreen(
     val openwrtDetected by vm.openwrtDetected.collectAsState()
     LaunchedEffect(Unit) { if (type == GwType.GENERIC) vm.detectOpenwrt() }
     val tabs = remember(type, overviewState, openwrtDetected) {
-        // zigbee：配网与 MQTT 劫持移入「网关信息」页（原独立 Tab 已去掉）
-        val zigbeeTabs = listOf("终端", "IPK 管理", "日志", "网关信息", "数据库")
+        // 网关信息第一、设备列表第二；标签缩短避免小屏换行
+        val zigbeeTabs = listOf("网关信息", "设备列表", "终端", "IPK", "日志", "数据库")
         when (type) {
             GwType.ZIGBEE -> zigbeeTabs
-            GwType.PLC -> listOf("网关信息", "终端", "日志", "数据库")
+            GwType.PLC -> listOf("网关信息", "设备列表", "终端", "日志", "数据库")
             GwType.GENERIC -> buildList {
                 add("终端")
                 if (openwrtDetected) add("IPK 管理")
@@ -129,7 +129,10 @@ fun GatewayDetailScreen(
             )
         }
         StatusBar(text = header)
-        TabRow(selectedTabIndex = tab.coerceIn(0, tabs.size - 1)) {
+        androidx.compose.material3.ScrollableTabRow(
+            selectedTabIndex = tab.coerceIn(0, tabs.size - 1),
+            edgePadding = 8.dp,
+        ) {
             tabs.forEachIndexed { i, t ->
                 Tab(selected = tab == i, onClick = { tab = i }, text = { Text(t) })
             }
@@ -137,7 +140,8 @@ fun GatewayDetailScreen(
             val tabName = tabs[tab.coerceIn(0, tabs.size - 1)]
             when {
                 tabName == "终端" -> TerminalTab(vm)
-                tabName == "IPK 管理" -> IpkTab(vm)
+                tabName == "设备列表" -> DeviceListTab(vm)
+                tabName == "IPK" -> IpkTab(vm)
                 tabName == "日志" -> LogTab(vm)
                 tabName == "Web" || (tabName == "网关信息" && vm.type != com.atlantz.debugassist.net.scan.GwType.PLC) -> WebTab(vm)
                 tabName == "网关信息" -> PlcInfoTab(vm)
@@ -630,17 +634,61 @@ private fun WebTab(vm: GatewayDetailViewModel) {
                     }
                 }
             }
+        }
 
-            // 子设备卡片（两列一排；版本/添加时间/厂商/模组ID 来自两个数据库）
-            val deviceMeta by vm.deviceMeta.collectAsState()
-            val dbMetaStatus by vm.dbMetaStatus.collectAsState()
-            var confirmDelete by rememberSaveable { mutableStateOf<String?>(null) }
+    }
+}
+
+
+// ---------------- 设备列表 Tab（zigbee/PLC 子设备 + 子设备日志） ----------------
+
+@Composable
+private fun DeviceListTab(vm: GatewayDetailViewModel) {
+    if (vm.type == com.atlantz.debugassist.net.scan.GwType.PLC) {
+        PlcDeviceListContent(vm)
+        return
+    }
+    val overview by vm.overview.collectAsState()
+    val registry = com.atlantz.debugassist.net.gateway.GatewaySessionRegistry
+    val clientIds by registry.clientIds.collectAsState()
+    val models by registry.models.collectAsState()
+    val versions by registry.versions.collectAsState()
+    val gatewayMacZ = clientIds[vm.ip] ?: ""
+    var otaTarget by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<OtaTarget?>(null) }
+    otaTarget?.let { t ->
+        OtaUpgradeDialog(
+            targetMac = t.targetMac,
+            targetModel = t.targetModel,
+            parentMac = t.parentMac,
+            gatewayMac = t.gatewayMac,
+            gatewayModel = t.gatewayModel,
+            vendor = t.vendor,
+            zigbeeProto = t.zigbeeProto,
+            defaultVersion = t.defaultVersion,
+            defaultType = t.defaultType,
+            onDismiss = { otaTarget = null },
+        )
+    }
+    androidx.compose.runtime.LaunchedEffect(Unit) { vm.fetchDeviceLogs() }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        val o = overview
+        if (o == null) {
+            Text("（网关信息未加载，先到「网关信息」页点刷新）", style = MaterialTheme.typography.labelSmall)
+        } else {
             Text(
                 "子设备 (${o.deviceTotal})  在线 ${o.devices.count { it.online }} / 离线 ${o.devices.count { !it.online }}",
                 style = MaterialTheme.typography.titleSmall,
             )
-            dbMetaStatus?.let {
-                Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
+            val deviceMeta by vm.deviceMeta.collectAsState()
+            var confirmDelete by androidx.compose.runtime.saveable.rememberSaveable {
+                androidx.compose.runtime.mutableStateOf<String?>(null)
             }
             o.devices.chunked(2).forEach { rowDevices ->
                 Row(
@@ -685,32 +733,17 @@ private fun WebTab(vm: GatewayDetailViewModel) {
                                         },
                                         contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
                                     ) {
-                                        Text(
-                                            "升级",
-                                            style = MaterialTheme.typography.labelSmall,
-                                        )
+                                        Text("升级", style = MaterialTheme.typography.labelSmall)
                                     }
                                     TextButton(
                                         onClick = { confirmDelete = d.deviceName },
                                         contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
                                     ) {
-                                        Text(
-                                            "删除",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.error,
-                                        )
+                                        Text("删除", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
                                     }
                                 }
-                                Text(
-                                    d.displayName,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    maxLines = 2,
-                                )
-                                Text(
-                                    d.deviceName,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontFamily = FontFamily.Monospace,
-                                )
+                                Text(d.displayName, style = MaterialTheme.typography.labelLarge, maxLines = 2)
+                                Text(d.deviceName, style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace)
                                 InfoLine("厂商", meta?.vendor?.ifBlank { null } ?: "—")
                                 InfoLine("版本", meta?.version?.ifBlank { null } ?: "—")
                                 InfoLine("模组", meta?.modelId?.ifBlank { null } ?: "—")
@@ -718,11 +751,9 @@ private fun WebTab(vm: GatewayDetailViewModel) {
                             }
                         }
                     }
-                    // 奇数个时补齐空位保持两列对齐
                     if (rowDevices.size == 1) Spacer(Modifier.weight(1f))
                 }
             }
-
             confirmDelete?.let { name ->
                 androidx.compose.material3.AlertDialog(
                     onDismissRequest = { confirmDelete = null },
@@ -734,95 +765,179 @@ private fun WebTab(vm: GatewayDetailViewModel) {
                             vm.deleteDevice(name)
                         }) { Text("删除", color = MaterialTheme.colorScheme.error) }
                     },
-                    dismissButton = {
-                        TextButton(onClick = { confirmDelete = null }) { Text("取消") }
-                    },
+                    dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text("取消") } },
                 )
             }
         }
 
-        // 子设备日志卡（POST /log/list）
-        val deviceLogs by vm.deviceLogs.collectAsState()
-        val logsLoading by vm.deviceLogsLoading.collectAsState()
-        val logFilter by vm.logSourceFilter.collectAsState()
-        val sources = remember(deviceLogs) {
-            deviceLogs.map { it.source }.filter { it.isNotBlank() }.distinct()
-        }
-        val shownLogs = remember(deviceLogs, logFilter) {
-            val list = if (logFilter.isNullOrBlank()) deviceLogs
-            else deviceLogs.filter { it.source == logFilter }
-            list.takeLast(100).reversed()
-        }
+        DeviceLogsCard(vm)
+    }
+}
 
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                    Text("子设备日志", style = MaterialTheme.typography.titleSmall)
-                    OutlinedButton(onClick = { vm.fetchDeviceLogs() }, enabled = !logsLoading) {
-                        Text(if (logsLoading) "拉取中..." else "刷新")
-                    }
+/** 子设备日志卡（POST /log/list），设备列表 Tab 底部。 */
+@Composable
+private fun DeviceLogsCard(vm: GatewayDetailViewModel) {
+    val deviceLogs by vm.deviceLogs.collectAsState()
+    val logsLoading by vm.deviceLogsLoading.collectAsState()
+    val logFilter by vm.logSourceFilter.collectAsState()
+    val sources = remember(deviceLogs) {
+        deviceLogs.map { it.source }.filter { it.isNotBlank() }.distinct()
+    }
+    val shownLogs = remember(deviceLogs, logFilter) {
+        val list = if (logFilter.isNullOrBlank()) deviceLogs
+        else deviceLogs.filter { it.source == logFilter }
+        list.takeLast(100).reversed()
+    }
+
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                Text("子设备日志", style = MaterialTheme.typography.titleSmall)
+                OutlinedButton(onClick = { vm.fetchDeviceLogs() }, enabled = !logsLoading) {
+                    Text(if (logsLoading) "拉取中..." else "刷新")
                 }
-                if (sources.isNotEmpty()) {
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
-                    androidx.compose.foundation.layout.FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        androidx.compose.material3.FilterChip(
-                            selected = logFilter.isNullOrBlank(),
-                            onClick = { vm.setLogSourceFilter(null) },
-                            label = { Text("全部", style = MaterialTheme.typography.labelSmall) },
-                        )
-                        sources.take(3).forEach { s ->
-                            androidx.compose.material3.FilterChip(
-                                selected = logFilter == s,
-                                onClick = { vm.setLogSourceFilter(s) },
-                                label = {
-                                    Text(
-                                        s.takeLast(6),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontFamily = FontFamily.Monospace,
-                                    )
-                                },
-                            )
-                        }
-                    }
-                }
-                if (shownLogs.isEmpty()) {
-                    Text(
-                        if (deviceLogs.isEmpty()) "（点「刷新」拉取设备日志）" else "（当前过滤无日志）",
-                        style = MaterialTheme.typography.labelSmall,
+            }
+            if (sources.isNotEmpty()) {
+                @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+                androidx.compose.foundation.layout.FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    androidx.compose.material3.FilterChip(
+                        selected = logFilter.isNullOrBlank(),
+                        onClick = { vm.setLogSourceFilter(null) },
+                        label = { Text("全部", style = MaterialTheme.typography.labelSmall) },
                     )
-                }
-                shownLogs.forEach { entry ->
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(
-                                formatLogTime(entry.timestampMs),
-                                style = MaterialTheme.typography.labelSmall,
-                                fontFamily = FontFamily.Monospace,
-                            )
-                            Text(
-                                entry.source.ifBlank { "gateway" },
-                                style = MaterialTheme.typography.labelSmall,
-                                fontFamily = FontFamily.Monospace,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-                        Text(
-                            entry.content.take(200),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontFamily = FontFamily.Monospace,
+                    sources.take(3).forEach { s ->
+                        androidx.compose.material3.FilterChip(
+                            selected = logFilter == s,
+                            onClick = { vm.setLogSourceFilter(s) },
+                            label = {
+                                Text(
+                                    s.takeLast(6),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontFamily = FontFamily.Monospace,
+                                )
+                            },
                         )
                     }
                 }
             }
+            if (shownLogs.isEmpty()) {
+                Text(
+                    if (deviceLogs.isEmpty()) "（点「刷新」拉取设备日志）" else "（当前过滤无日志）",
+                    style = MaterialTheme.typography.labelSmall,
+                )
+            }
+            shownLogs.forEach { entry ->
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            formatLogTime(entry.timestampMs),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace,
+                        )
+                        Text(
+                            entry.source.ifBlank { "gateway" },
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    Text(
+                        entry.content.take(200),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                }
+            }
         }
-
     }
 }
 
-/** 配网卡（zigbee 网关信息页内嵌）：组网方式 + 时长 + 8080 HTTP 开启组网窗口。 */
+@Composable
+private fun PlcDeviceListContent(vm: GatewayDetailViewModel) {
+    val devices by vm.plcDevices.collectAsState()
+    val info by vm.plcInfo.collectAsState()
+    val registry = com.atlantz.debugassist.net.gateway.GatewaySessionRegistry
+    val clientIds by registry.clientIds.collectAsState()
+    val gatewayMacP = clientIds[vm.ip] ?: ""
+    var otaTarget by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<OtaTarget?>(null) }
+    otaTarget?.let { t ->
+        OtaUpgradeDialog(
+            targetMac = t.targetMac,
+            targetModel = t.targetModel,
+            parentMac = t.parentMac,
+            gatewayMac = t.gatewayMac,
+            gatewayModel = t.gatewayModel,
+            vendor = t.vendor,
+            zigbeeProto = t.zigbeeProto,
+            defaultVersion = t.defaultVersion,
+            defaultType = t.defaultType,
+            onDismiss = { otaTarget = null },
+        )
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text("子设备 (${devices.size})", style = MaterialTheme.typography.titleSmall)
+        if (devices.isEmpty()) {
+            Text(
+                "子设备列表随「数据库」拉取更新：到数据库 Tab 点 lme_devices.db（或重新下载）后显示",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.outline,
+            )
+        }
+        devices.chunked(2).forEach { rowDevices ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                rowDevices.forEach { d ->
+                    Card(modifier = Modifier.weight(1f)) {
+                        Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    d.name,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    maxLines = 2,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                TextButton(
+                                    onClick = {
+                                        otaTarget = OtaTarget(
+                                            targetMac = d.mac,
+                                            targetModel = d.model,
+                                            parentMac = gatewayMacP,
+                                            gatewayMac = gatewayMacP,
+                                            gatewayModel = info?.model ?: "zhiju.gateway.pp2",
+                                            vendor = "zhiju",
+                                            zigbeeProto = false,
+                                            defaultVersion = "",
+                                            defaultType = "plc",
+                                        )
+                                    },
+                                    contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
+                                ) {
+                                    Text("升级", style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                            Text(d.mac, style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace)
+                            InfoLine("型号", d.model)
+                            InfoLine("房间", d.room.ifBlank { "—" })
+                        }
+                    }
+                }
+                if (rowDevices.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
+    }
+}
 
 @Composable
 private fun InfoLine(label: String, value: String) {
@@ -1085,57 +1200,6 @@ private fun PlcInfoTab(vm: GatewayDetailViewModel) {
                 }
             }
 
-            Text("子设备 (${devices.size})", style = MaterialTheme.typography.titleSmall)
-            if (devices.isEmpty()) {
-                Text(
-                    "子设备列表随「数据库」拉取更新：到数据库 Tab 点 lme_devices.db（或重新下载）后显示",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.outline,
-                )
-            }
-            devices.chunked(2).forEach { rowDevices ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    rowDevices.forEach { d ->
-                        Card(modifier = Modifier.weight(1f)) {
-                            Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(d.name, style = MaterialTheme.typography.labelLarge, maxLines = 2,
-                                        modifier = Modifier.weight(1f))
-                                    TextButton(
-                                        onClick = {
-                                            otaTarget = OtaTarget(
-                                                targetMac = d.mac,
-                                                targetModel = d.model,
-                                                parentMac = gatewayMacP,
-                                                gatewayMac = gatewayMacP,
-                                                gatewayModel = info?.model ?: "zhiju.gateway.pp2",
-                                                vendor = "zhiju",
-                                                zigbeeProto = false,
-                                                defaultVersion = "",
-                                                defaultType = "plc",
-                                            )
-                                        },
-                                        contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
-                                    ) {
-                                        Text("升级", style = MaterialTheme.typography.labelSmall)
-                                    }
-                                }
-                                Text(
-                                    d.mac,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontFamily = FontFamily.Monospace,
-                                )
-                                InfoLine("型号", d.model)
-                                InfoLine("房间", d.room.ifBlank { "—" })
-                            }
-                        }
-                    }
-                    if (rowDevices.size == 1) Spacer(Modifier.weight(1f))
-                }
-            }
         }
     }
 }
