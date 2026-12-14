@@ -126,6 +126,17 @@ fun AppScaffold() {
                                 if (dest == Dest.GATEWAY) {
                                     // 从详情页点「设备扫描」：直接弹回扫描页
                                     navController.popBackStack(Dest.GATEWAY.route, inclusive = false, saveState = true)
+                                } else if (dest == Dest.GATEWAYS) {
+                                    // 从详情页点「已连接网关」：直接弹回该页
+                                    navController.popBackStack(Dest.GATEWAYS.route, inclusive = false, saveState = true)
+                                    if (navController.currentDestination?.route != Dest.GATEWAYS.route) {
+                                        // 栈里没有该页（如从扫描页直接进详情）→ 正常导航
+                                        navController.navigate(Dest.GATEWAYS.route) {
+                                            popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                                            launchSingleTop = true
+                                            restoreState = true
+                                        }
+                                    }
                                 } else {
                                     navController.navigate(dest.route) {
                                         popUpTo(navController.graph.findStartDestination().id) {
