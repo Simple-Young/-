@@ -32,6 +32,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -39,6 +40,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import androidx.compose.ui.viewinterop.AndroidView
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -670,6 +672,12 @@ private fun DeviceListTab(vm: GatewayDetailViewModel) {
         )
     }
     androidx.compose.runtime.LaunchedEffect(Unit) { vm.fetchDeviceLogs() }
+    var controlDevice by androidx.compose.runtime.remember {
+        androidx.compose.runtime.mutableStateOf<com.atlantz.debugassist.net.gateway.GatewayOverview.Device?>(null)
+    }
+    controlDevice?.let { d ->
+        DeviceControlDialog(d, vm) { controlDevice = null }
+    }
 
     Column(
         modifier = Modifier
@@ -717,6 +725,14 @@ private fun DeviceListTab(vm: GatewayDetailViewModel) {
                                         else MaterialTheme.colorScheme.outline,
                                         modifier = Modifier.weight(1f),
                                     )
+                                    if (d.online) {
+                                        TextButton(
+                                            onClick = { controlDevice = d },
+                                            contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
+                                        ) {
+                                            Text("控制", style = MaterialTheme.typography.labelSmall)
+                                        }
+                                    }
                                     TextButton(
                                         onClick = {
                                             otaTarget = OtaTarget(
@@ -937,6 +953,159 @@ private fun PlcDeviceListContent(vm: GatewayDetailViewModel) {
             }
         }
     }
+}
+
+/** 设备控制弹窗：8080 物模型属性读取 + 下发（扁平 {deviceName, 属性:值}）。 */
+@Composable
+private fun DeviceControlDialog(
+    device: com.atlantz.debugassist.net.gateway.GatewayOverview.Device,
+    vm: GatewayDetailViewModel,
+    onDismiss: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var props by remember {
+        mutableStateOf(listOf<com.atlantz.debugassist.net.gateway.GatewayApiClient.TslProperty>())
+    }
+    var values by remember { mutableStateOf(emptyMap<String, String>()) }
+    var inputs by remember { mutableStateOf(emptyMap<String, String>()) }
+    var status by rememberSaveable { mutableStateOf("") }
+    var busy by rememberSaveable { mutableStateOf(true) }
+
+    fun reload() {
+        scope.launch {
+            busy = true
+            try {
+                props = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    vm.controlTsl(device.productKey)
+                }
+                values = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    vm.controlGet(device.deviceName)
+                }
+                inputs = props.associate { it.identifier to (values[it.identifier] ?: "") }
+                status = ""
+            } catch (e: Exception) {
+                status = "读取失败: ${e.message}"
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    androidx.compose.runtime.LaunchedEffect(device.deviceName) { reload() }
+
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("控制 · ${device.displayName}") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    device.deviceName,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontFamily = FontFamily.Monospace,
+                    color = MaterialTheme.colorScheme.outline,
+                )
+                if (busy) {
+                    androidx.compose.foundation.layout.Box(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        androidx.compose.material3.CircularProgressIndicator()
+                    }
+                } else if (props.isEmpty()) {
+                    Text("（物模型为空或无可控属性）", style = MaterialTheme.typography.labelSmall)
+                } else {
+                    props.forEach { p ->
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    p.name.ifBlank { p.identifier },
+                                    style = MaterialTheme.typography.labelLarge,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Text(
+                                    "${p.identifier} · ${p.type}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = MaterialTheme.colorScheme.outline,
+                                )
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                when (p.type) {
+                                    "bool", "enum" -> {
+                                        val options = p.specs.keys.sorted()
+                                        @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+                                        androidx.compose.foundation.layout.FlowRow(
+                                            modifier = Modifier.weight(1f),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            options.forEach { opt ->
+                                                androidx.compose.material3.FilterChip(
+                                                    selected = inputs[p.identifier] == opt,
+                                                    onClick = { inputs = inputs + (p.identifier to opt) },
+                                                    label = { Text(p.specs[opt] ?: opt, style = MaterialTheme.typography.labelSmall) },
+                                                )
+                                            }
+                                        }
+                                    }
+                                    else -> {
+                                        OutlinedTextField(
+                                            value = inputs[p.identifier] ?: "",
+                                            onValueChange = { v -> inputs = inputs + (p.identifier to v) },
+                                            label = {
+                                                Text(
+                                                    "当前: ${values[p.identifier]?.takeIf { it.isNotBlank() } ?: "—"}" +
+                                                        p.specs["unit"]?.let { " ($it)" }.orEmpty(),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                )
+                                            },
+                                            modifier = Modifier.weight(1f),
+                                            singleLine = true,
+                                        )
+                                    }
+                                }
+                                TextButton(
+                                    onClick = {
+                                        val v = inputs[p.identifier].orEmpty()
+                                        if (v.isBlank()) {
+                                            status = "${p.identifier}: 值为空"
+                                        } else {
+                                            scope.launch {
+                                                busy = true
+                                                val err = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                                    vm.controlSet(device.deviceName, mapOf(p.identifier to v))
+                                                }
+                                                status = if (err == null) "${p.identifier} = $v 已下发" else "下发失败: $err"
+                                                busy = false
+                                                // 下发后回读当前值
+                                                values = values + (p.identifier to v)
+                                            }
+                                        }
+                                    },
+                                    enabled = !busy,
+                                ) { Text("下发") }
+                            }
+                        }
+                    }
+                }
+                if (status.isNotBlank()) {
+                    Text(
+                        status,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { if (!busy) reload() }) { Text("刷新") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("关闭") }
+        },
+    )
 }
 
 @Composable

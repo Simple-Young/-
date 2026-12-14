@@ -210,4 +210,73 @@ class GatewayApiClient(private val host: String, private val httpPort: Int) {
             )
         }
     }
+
+    // ---------------- 设备控制（8080 物模型，扒自网关管理页 JS 实测） ----------------
+
+    data class TslProperty(
+        val identifier: String,
+        val name: String,
+        val writable: Boolean,
+        val type: String,           // int/float/double/enum/bool/string...
+        val specs: Map<String, String>, // enum: "0"->"关闭"; int: min/max/step/unit
+    )
+
+    /**
+     * 物模型：POST /thing/tsl/get {"productKey":...} → data.tslJson。
+     * tslJson.properties[]: identifier/name/accessMode(rw)/dataType{type,specs}。
+     */
+    suspend fun getDeviceTsl(productKey: String): List<TslProperty> {
+        if (token == null) login()
+        val text = http("POST", "/thing/tsl/get", """{"productKey":"$productKey"}""")
+        val root = ok(text) ?: return emptyList()
+        val tslJson = root.optJSONObject("data")?.optString("tslJson") ?: return emptyList()
+        val tsl = runCatching { JSONObject(tslJson) }.getOrNull() ?: return emptyList()
+        val arr = tsl.optJSONArray("properties") ?: return emptyList()
+        return (0 until arr.length()).mapNotNull { i ->
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+            val dt = o.optJSONObject("dataType")
+            val specs = mutableMapOf<String, String>()
+            dt?.optJSONObject("specs")?.let { sp ->
+                sp.keys().forEach { k -> specs[k] = sp.optString(k) }
+            }
+            TslProperty(
+                identifier = o.optString("identifier"),
+                name = o.optString("name"),
+                writable = o.optString("accessMode") == "rw",
+                type = dt?.optString("type") ?: "string",
+                specs = specs,
+            )
+        }
+    }
+
+    /** POST /thing/attribute/get {"deviceName":...} → [{attribute, value}]。 */
+    suspend fun getDeviceAttributes(deviceName: String): Map<String, String> {
+        if (token == null) login()
+        val text = http("POST", "/thing/attribute/get", """{"deviceName":"$deviceName"}""")
+        val root = ok(text) ?: return emptyMap()
+        val arr = root.optJSONArray("data") ?: return emptyMap()
+        val map = mutableMapOf<String, String>()
+        (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }.forEach { o ->
+            val v = o.opt("value")
+            map[o.optString("attribute")] = if (v == null || v == JSONObject.NULL) "" else v.toString()
+        }
+        return map
+    }
+
+    /**
+     * 属性下发：POST /thing/attribute/set，扁平载荷 {deviceName, 属性:值,...}
+     * （扒自网关管理页 OTA 推 url 的真实调用格式）。值统一按字符串下发。
+     * 返回 null=成功，否则为错误描述。
+     */
+    suspend fun setDeviceAttributes(deviceName: String, props: Map<String, String>): String? {
+        if (token == null) login()
+        val body = JSONObject()
+        body.put("deviceName", deviceName)
+        props.forEach { (k, v) -> body.put(k, v) }
+        val text = http("POST", "/thing/attribute/set", body.toString())
+        val json = runCatching { JSONObject(text) }.getOrNull()
+            ?: return "响应解析失败: ${text.take(80)}"
+        return if (json.optInt("code", -1) == 200) null
+        else "code=${json.optInt("code")} ${json.optString("message")}"
+    }
 }

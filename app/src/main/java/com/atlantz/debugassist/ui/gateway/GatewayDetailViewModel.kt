@@ -73,6 +73,17 @@ class GatewayDetailViewModel(
         password = "87654321"
     }
 
+    // ---------------- 设备控制（8080 物模型） ----------------
+    suspend fun controlTsl(productKey: String) = api.getDeviceTsl(productKey)
+    suspend fun controlGet(deviceName: String) = api.getDeviceAttributes(deviceName)
+
+    /** 属性下发；返回 null=成功，否则错误描述。 */
+    suspend fun controlSet(deviceName: String, props: Map<String, String>): String? {
+        val err = api.setDeviceAttributes(deviceName, props)
+        pairLog(if (err == null) "控制下发成功: $props" else "控制下发失败: $err")
+        return err
+    }
+
     private val _overview = MutableStateFlow<com.atlantz.debugassist.net.gateway.GatewayOverview?>(null)
     val overview: StateFlow<com.atlantz.debugassist.net.gateway.GatewayOverview?> = _overview
 
