@@ -341,13 +341,13 @@ fun CommandScreen() {
         if (topic.isBlank() || payload.isBlank()) { status = "请先生成命令"; return }
         val gt = gwType ?: run { status = "请选择网关类型"; return }
         val mac = gwMac.trim().uppercase()
-        if (channel == "local") {
-            // zigbee 中枢网关自身的命令固件只从云端会话接收（KCPlugIn 只订阅云端
-            // command/down），发到它本地 broker 不会被执行——强制走云端
-            if (gwType?.protocol == "zigbee") {
-                status = "zigbee 中枢网关自身的命令只从云端接收，请切换「云端-正式/测试」通道下发"
-                return
-            }
+        // zigbee 中枢网关自身的命令固件只从云端会话接收（KCPlugIn 只订阅云端
+        // command/down），直连通道选中时自动改走云端下发，不再拦截提示
+        val forceCloud = channel == "local" && gwType?.protocol == "zigbee"
+        if (forceCloud) {
+            status = "zigbee 网关自身命令只从云端接收，已自动改走云端下发..."
+        }
+        if (channel == "local" && !forceCloud) {
             // PLC / 四寸屏：经 MQTT 接在 zigbee 中枢网关上，命令发中枢 broker 按 topic 路由
             val ip = registry.sessions.value
                 .firstOrNull { it.type == GwType.ZIGBEE }?.ip
