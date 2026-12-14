@@ -12,9 +12,12 @@ object HubMqttConnection {
 
     @Volatile var hubIp: String? = null
 
-    /** 确保已连上 hub broker；连上返回 wrapper，失败返回 null。 */
+    /** 确保已连上 hub broker（连上后自动订阅 #）；连上返回 wrapper，失败返回 null。 */
     suspend fun ensure(ip: String): MqttClientWrapper? {
         hubIp = ip
-        return if (wrapper.ensureConnected(ip, 1883)) wrapper else null
+        return if (wrapper.ensureConnected(ip, 1883)) {
+            if (wrapper.subscriptions.value.isEmpty()) wrapper.subscribe("#", 1)
+            wrapper
+        } else null
     }
 }

@@ -66,7 +66,7 @@ import kotlinx.coroutines.launch
 enum class Dest(val route: String, val label: String, val icon: ImageVector) {
     GATEWAY("gateway", "设备扫描", Icons.Filled.Router),
     GATEWAYS("gateways", "已连接网关", Icons.Filled.Devices),
-    MQTT("mqtt", "MQTT 客户端", Icons.Filled.SubdirectoryArrowRight),
+    MQTT("mqtt", "MQTT 日志", Icons.Filled.SubdirectoryArrowRight),
     BROKER("broker", "命令下发", Icons.Filled.Storage),
     ABOUT("about", "关于", Icons.Filled.Info),
 }
