@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -1168,11 +1169,13 @@ private fun DeviceControlDialog(
                         }
                     }
                 }
-                if (status.isNotBlank()) {
+                // 固定高度状态行（避免高度变化闪烁）
+                androidx.compose.foundation.layout.Box(modifier = Modifier.fillMaxWidth().height(18.dp)) {
                     Text(
                         status,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
                     )
                 }
             }
@@ -1280,10 +1283,13 @@ private fun AcGatewayControlDialog(
                     }
                 }
                 if (!busy || values.isNotEmpty()) {
-                    if (busy) {
-                        androidx.compose.material3.LinearProgressIndicator(
-                            modifier = Modifier.fillMaxWidth(),
-                        )
+                    // 固定高度进度条占位（避免内容高度变化导致弹窗重播窗口动画）
+                    androidx.compose.foundation.layout.Box(modifier = Modifier.fillMaxWidth().height(4.dp)) {
+                        if (busy) {
+                            androidx.compose.material3.LinearProgressIndicator(
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
                     }
                     // 通道选择
                     Text(
@@ -1383,11 +1389,13 @@ private fun AcGatewayControlDialog(
                         ) { Text("+") }
                     }
 
-                    if (status.isNotBlank()) {
+                    // 固定高度状态行（避免高度变化闪烁）
+                    androidx.compose.foundation.layout.Box(modifier = Modifier.fillMaxWidth().height(18.dp)) {
                         Text(
                             status,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
                         )
                     }
                 }
