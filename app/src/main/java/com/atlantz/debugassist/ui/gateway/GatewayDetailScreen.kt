@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
@@ -74,7 +75,7 @@ fun GatewayDetailScreen(
     LaunchedEffect(Unit) { if (type == GwType.GENERIC) vm.detectOpenwrt() }
     val tabs = remember(type, overviewState, openwrtDetected) {
         // 网关信息第一、设备列表第二；标签缩短避免小屏换行
-        val zigbeeTabs = listOf("网关信息", "设备列表", "终端", "IPK", "日志", "数据库")
+        val zigbeeTabs = listOf("网关信息", "设备列表", "终端", "IPK", "日志", "数据库", "场景")
         when (type) {
             GwType.ZIGBEE -> zigbeeTabs
             GwType.PLC -> listOf("网关信息", "设备列表", "终端", "日志", "数据库")
@@ -152,6 +153,7 @@ fun GatewayDetailScreen(
                 tabName == "Web" || (tabName == "网关信息" && vm.type != com.atlantz.debugassist.net.scan.GwType.PLC) -> WebTab(vm)
                 tabName == "网关信息" -> PlcInfoTab(vm)
                 tabName == "数据库" -> DatabaseTab(vm)
+                tabName == "场景" -> SceneTab(vm)
             }
     }
 }
@@ -1432,6 +1434,100 @@ private fun InfoLine(label: String, value: String) {
             style = MaterialTheme.typography.bodySmall,
             fontFamily = FontFamily.Monospace,
         )
+    }
+}
+
+// ---------------- 场景与双控（zigbee） ----------------
+
+@Composable
+private fun SceneTab(vm: GatewayDetailViewModel) {
+    val scenes by vm.sceneCards.collectAsState()
+    val binds by vm.bindCards.collectAsState()
+    val loading by vm.sceneLoading.collectAsState()
+    val error by vm.sceneError.collectAsState()
+
+    androidx.compose.runtime.LaunchedEffect(Unit) { vm.loadScenes() }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("场景与双控", style = MaterialTheme.typography.titleMedium)
+            OutlinedButton(onClick = { vm.loadScenes() }, enabled = !loading) {
+                Text(if (loading) "加载中..." else "刷新")
+            }
+        }
+        error?.let {
+            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        }
+
+        // 场景列表（本地/云端徽章）
+        Text("场景 (${scenes.size})", style = MaterialTheme.typography.titleSmall)
+        scenes.forEach { sc ->
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(sc.name, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f), maxLines = 2)
+                        Text(
+                            if (sc.enable) "已启用" else "已停用",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (sc.enable) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (sc.hasLocal) {
+                            AssistChip(onClick = {}, label = { Text("本地", style = MaterialTheme.typography.labelSmall) })
+                        }
+                        if (sc.hasCloud) {
+                            AssistChip(onClick = {}, label = { Text("云端", style = MaterialTheme.typography.labelSmall) })
+                        }
+                        AssistChip(
+                            onClick = {},
+                            label = {
+                                Text(
+                                    if (sc.triggerCount > 0) "自动化（动作${sc.actionCount}/触发${sc.triggerCount}）"
+                                    else "一键执行（动作${sc.actionCount}）",
+                                    style = MaterialTheme.typography.labelSmall,
+                                )
+                            },
+                        )
+                    }
+                }
+            }
+        }
+        if (scenes.isEmpty() && !loading && error == null) {
+            Text("（无场景）", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
+        }
+
+        Spacer(Modifier.height(8.dp))
+        Text("双控绑定 (${binds.size})", style = MaterialTheme.typography.titleSmall)
+        binds.forEach { b ->
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        "${b.srcMac.takeLast(6)} · ${b.srcProp}  →  ${b.dstMac.takeLast(6)} · ${b.dstProp}",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                    Text(
+                        "BindMode ${b.bindMode}（开关属性级联动，任一侧按键同步控制另一侧）",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.outline,
+                    )
+                }
+            }
+        }
+        if (binds.isEmpty() && !loading) {
+            Text("（无双控绑定）", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
+        }
     }
 }
 

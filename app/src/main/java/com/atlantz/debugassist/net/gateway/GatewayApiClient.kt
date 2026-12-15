@@ -39,6 +39,15 @@ data class DeviceLogEntry(
     val content: String,
 )
 
+/** 本地场景（/usr/scene 的插件原生格式）。 */
+data class GwScene(
+    val sceneId: String,
+    val name: String,
+    val enable: Boolean,
+    val actionCount: Int,
+    val triggerCount: Int,
+)
+
 /**
  * Client for the gateway's local management API (Libuhttpd + Vue SPA backend,
  * base path /api/v1, token auth via the Authorization header).
@@ -90,6 +99,36 @@ class GatewayApiClient(private val host: String, private val httpPort: Int) {
         if (json.optInt("code", -1) != 200) return json.optString("message", "登录失败")
         token = json.optJSONObject("data")?.optString("token")
         return if (token.isNullOrBlank()) "未返回 token" else null
+    }
+
+    /**
+     * 本地场景列表（POST /scene/get 逐个取详情）。
+     * GET /scene/list 无需 token；/scene/get 为 POST JSON {sceneId}。
+     */
+    suspend fun fetchScenes(): List<GwScene> {
+        if (token == null) runCatching { login() }
+        val ids = ok(http("GET", "/scene/list"))?.optJSONArray("data")
+            ?: return emptyList()
+        val out = mutableListOf<GwScene>()
+        for (i in 0 until ids.length()) {
+            val sid = ids.optJSONObject(i)?.optString("sceneId") ?: continue
+            val detail = runCatching {
+                ok(http("POST", "/scene/get", """{"sceneId":"$sid"}"""))
+            }.getOrNull() ?: continue
+            val sj = runCatching {
+                JSONObject(detail?.optJSONObject("data")?.optString("sceneJson") ?: "{}")
+            }.getOrNull() ?: continue
+            out.add(
+                GwScene(
+                    sceneId = sid,
+                    name = sj.optString("name").ifBlank { sid },
+                    enable = sj.optBoolean("enable", false),
+                    actionCount = sj.optJSONArray("actions")?.length() ?: 0,
+                    triggerCount = sj.optJSONArray("triggers")?.length() ?: 0,
+                )
+            )
+        }
+        return out
     }
 
     suspend fun fetchOverview(): GatewayOverview {

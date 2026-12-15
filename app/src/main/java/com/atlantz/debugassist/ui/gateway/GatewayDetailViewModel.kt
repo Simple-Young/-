@@ -739,6 +739,114 @@ class GatewayDetailViewModel(
         }
     }
 
+    // ---------------- 场景与双控（zigbee：本地 API + cloud 目录 + BindInfo） ----------------
+
+    /** 场景卡片：本地/云端徽章按 /usr/scene 与 /usr/scene/cloud 是否存在该 sceneId 判定。 */
+    data class SceneCard(
+        val sceneId: String,
+        val name: String,
+        val enable: Boolean,
+        val actionCount: Int,
+        val triggerCount: Int,
+        val hasLocal: Boolean,
+        val hasCloud: Boolean,
+    )
+
+    /** 双控绑定（gateway.db BindInfo：开关属性级绑定）。 */
+    data class BindCard(
+        val srcMac: String,
+        val dstMac: String,
+        val srcProp: String,
+        val dstProp: String,
+        val bindMode: Int,
+    )
+
+    private val _sceneCards = MutableStateFlow<List<SceneCard>>(emptyList())
+    val sceneCards: StateFlow<List<SceneCard>> = _sceneCards
+
+    private val _bindCards = MutableStateFlow<List<BindCard>>(emptyList())
+    val bindCards: StateFlow<List<BindCard>> = _bindCards
+
+    private val _sceneLoading = MutableStateFlow(false)
+    val sceneLoading: StateFlow<Boolean> = _sceneLoading
+
+    private val _sceneError = MutableStateFlow<String?>(null)
+    val sceneError: StateFlow<String?> = _sceneError
+
+    fun loadScenes() {
+        if (type != GwType.ZIGBEE) return
+        viewModelScope.launch {
+            _sceneLoading.value = true
+            _sceneError.value = null
+            try {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    // 1. 本地场景（8080 插件 API）
+                    val scenes = runCatching { api.fetchScenes() }.getOrDefault(emptyList())
+
+                    // 2. 本地/云端文件目录（sceneId → 是否存在 .sce）
+                    val localOut = ssh.execCmd("ls /usr/scene 2>/dev/null")
+                    val cloudOut = ssh.execCmd("ls /usr/scene/cloud 2>/dev/null")
+                    fun idsOf(out: String): Set<String> = out.lineSequence()
+                        .map { it.trim() }
+                        .filter { it.endsWith(".sce") }
+                        .map { it.removeSuffix(".sce") }
+                        .toSet()
+                    val localIds = idsOf(localOut)
+                    val cloudIds = idsOf(cloudOut)
+
+                    val cards = scenes.map { sc ->
+                        SceneCard(
+                            sceneId = sc.sceneId,
+                            name = sc.name,
+                            enable = sc.enable,
+                            actionCount = sc.actionCount,
+                            triggerCount = sc.triggerCount,
+                            hasLocal = localIds.contains(sc.sceneId),
+                            hasCloud = cloudIds.contains(sc.sceneId),
+                        )
+                    }
+                    // 纯云端场景（API 列表没有但 cloud 目录有——兜底展示）
+                    val known = cards.map { it.sceneId }.toSet()
+                    _sceneCards.value = cards + cloudIds.filterNot { it in known }.map { sid ->
+                        val head = runCatching { ssh.execCmd("head -c 300 /usr/scene/cloud/$sid.sce") }.getOrDefault("")
+                        val name = Regex("\"name\":\"([^\"]+)\"").find(head)?.groupValues?.get(1) ?: sid
+                        SceneCard(sid, name, true, 0, 0, hasLocal = false, hasCloud = true)
+                    }
+
+                    // 3. 双控绑定（gateway.db BindInfo）
+                    val ctx = DebugAssistApp.get()
+                    val local = File(ctx.cacheDir, "remote_gateway.db")
+                    gwFetchFile("/root/gateway.db", local)
+                    val db = android.database.sqlite.SQLiteDatabase.openDatabase(
+                        local.path, null, android.database.sqlite.SQLiteDatabase.OPEN_READONLY
+                    )
+                    val binds = mutableListOf<BindCard>()
+                    db.rawQuery(
+                        "SELECT SrcMac, DstMac, SrcProperty, DstProperty, BindMode FROM BindInfo", null
+                    ).use { c ->
+                        while (c.moveToNext()) {
+                            binds.add(
+                                BindCard(
+                                    srcMac = c.getString(0) ?: "",
+                                    dstMac = c.getString(1) ?: "",
+                                    srcProp = c.getString(2) ?: "",
+                                    dstProp = c.getString(3) ?: "",
+                                    bindMode = c.getInt(4),
+                                )
+                            )
+                        }
+                    }
+                    db.close()
+                    _bindCards.value = binds
+                }
+            } catch (e: Exception) {
+                _sceneError.value = "加载失败: ${e.message}"
+            } finally {
+                _sceneLoading.value = false
+            }
+        }
+    }
+
     // ---------------- IPK management (zigbee, SSH-based) ----------------
 
     private fun ipkLog(msg: String) {
