@@ -1468,7 +1468,15 @@ private fun SceneTab(vm: GatewayDetailViewModel) {
         // 场景列表（本地/云端徽章）
         Text("场景 (${scenes.size})", style = MaterialTheme.typography.titleSmall)
         scenes.forEach { sc ->
-            Card(modifier = Modifier.fillMaxWidth()) {
+            // 点击卡片展开/收起：显示触发条件、执行条件、执行动作明细
+            val expanded = androidx.compose.runtime.remember(sc.sceneId) {
+                androidx.compose.runtime.mutableStateOf(false)
+            }
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { expanded.value = !expanded.value },
+            ) {
                 Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1482,22 +1490,18 @@ private fun SceneTab(vm: GatewayDetailViewModel) {
                             color = if (sc.enable) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
                         )
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        if (sc.hasLocal) {
-                            AssistChip(onClick = {}, label = { Text("本地", style = MaterialTheme.typography.labelSmall) })
-                        }
-                        if (sc.hasCloud) {
-                            AssistChip(onClick = {}, label = { Text("云端", style = MaterialTheme.typography.labelSmall) })
-                        }
-                        AssistChip(
-                            onClick = {},
-                            label = {
-                                Text(
-                                    if (sc.triggerCount > 0) "自动化（动作${sc.actionCount}/触发${sc.triggerCount}）"
-                                    else "一键执行（动作${sc.actionCount}）",
-                                    style = MaterialTheme.typography.labelSmall,
-                                )
-                            },
+                    if (expanded.value) {
+                        Text(
+                            sc.detail.ifBlank { "（无明细）" },
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        Text(
+                            "点击查看触发条件与执行动作",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
                         )
                     }
                 }

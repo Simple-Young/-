@@ -39,14 +39,44 @@ data class DeviceLogEntry(
     val content: String,
 )
 
-/** 本地场景（/usr/scene 的插件原生格式）。 */
+/** 本地场景（/usr/scene 的插件原生格式）。detail 为触发/条件/动作的可读明细。 */
 data class GwScene(
     val sceneId: String,
     val name: String,
     val enable: Boolean,
     val actionCount: Int,
     val triggerCount: Int,
+    val detail: String = "",
 )
+
+private fun fmtParams(params: JSONObject?): String =
+    params?.let { p ->
+        p.keys().asSequence().map { k -> "$k=${p.optString(k)}" }.joinToString(", ")
+    } ?: ""
+
+/** 场景明细文本：触发条件 / 执行条件 / 执行动作。 */
+private fun buildSceneDetail(sj: JSONObject): String {
+    val sb = StringBuilder()
+    fun section(title: String, arr: org.json.JSONArray?, render: (JSONObject) -> String) {
+        if (arr == null || arr.length() == 0) return
+        sb.append(title).append('\n')
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            sb.append("· ").append(render(o)).append('\n')
+        }
+    }
+    section("触发条件:", sj.optJSONArray("triggers")) { o ->
+        "${o.optString("type")}: ${fmtParams(o.optJSONObject("params"))}"
+    }
+    section("执行条件:", sj.optJSONArray("conditions")) { o ->
+        "${o.optString("type")}: ${fmtParams(o.optJSONObject("params"))}"
+    }
+    section("执行动作:", sj.optJSONArray("actions")) { o ->
+        val svc = o.optString("serviceName")
+        "${o.optString("devAlias")} [$svc]: ${fmtParams(o.optJSONObject("params"))}"
+    }
+    return sb.toString().trimEnd()
+}
 
 /**
  * Client for the gateway's local management API (Libuhttpd + Vue SPA backend,
@@ -125,6 +155,7 @@ class GatewayApiClient(private val host: String, private val httpPort: Int) {
                     enable = sj.optBoolean("enable", false),
                     actionCount = sj.optJSONArray("actions")?.length() ?: 0,
                     triggerCount = sj.optJSONArray("triggers")?.length() ?: 0,
+                    detail = buildSceneDetail(sj),
                 )
             )
         }

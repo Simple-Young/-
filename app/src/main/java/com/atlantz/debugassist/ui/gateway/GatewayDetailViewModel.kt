@@ -750,6 +750,7 @@ class GatewayDetailViewModel(
         val triggerCount: Int,
         val hasLocal: Boolean,
         val hasCloud: Boolean,
+        val detail: String = "",
     )
 
     /** 双控绑定（gateway.db BindInfo：开关属性级绑定）。 */
@@ -803,6 +804,7 @@ class GatewayDetailViewModel(
                             triggerCount = sc.triggerCount,
                             hasLocal = localIds.contains(sc.sceneId),
                             hasCloud = cloudIds.contains(sc.sceneId),
+                            detail = sc.detail,
                         )
                     }
                     // 纯云端场景（API 列表没有但 cloud 目录有——兜底展示）
