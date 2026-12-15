@@ -58,7 +58,26 @@ class MqttClientWrapper {
     }
 
     private fun addMessage(event: MqttMessageEvent) {
-        val updated = _messages.value + event
+        // 落库（本地持久化，供历史查询）
+        MqttLogStore.insertAsync(event)
+        // 内存列表节流刷入：订阅 # 的消息风暴下不再每条都触发 UI 重组
+        synchronized(pendingMessages) { pendingMessages.add(event) }
+        val now = System.currentTimeMillis()
+        if (now - lastFlushMs >= 1000) flushPending()
+    }
+
+    private val pendingMessages = mutableListOf<MqttMessageEvent>()
+    private var lastFlushMs = 0L
+
+    private fun flushPending() {
+        val add = synchronized(pendingMessages) {
+            if (pendingMessages.isEmpty()) return
+            val list = pendingMessages.toList()
+            pendingMessages.clear()
+            lastFlushMs = System.currentTimeMillis()
+            list
+        }
+        val updated = _messages.value + add
         _messages.value = if (updated.size > maxMessages) updated.takeLast(maxMessages) else updated
     }
 

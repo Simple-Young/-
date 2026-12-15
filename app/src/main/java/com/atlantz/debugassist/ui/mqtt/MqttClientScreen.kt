@@ -12,6 +12,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -98,10 +102,13 @@ fun MqttClientScreen() {
         messages.mapNotNull { m -> messageTypeOf(m.payload).takeIf { it.isNotBlank() } }.distinct()
     }
 
-    val filtered = messages.reversed().filter { e ->
-        (macFilter.isBlank() || e.topic.uppercase().contains(macFilter.uppercase())) &&
-            (codeFilter.isBlank() || codeOf(e.payload).equals(codeFilter, ignoreCase = true)) &&
-            (msgTypeFilter.isBlank() || messageTypeOf(e.payload).equals(msgTypeFilter, ignoreCase = true))
+    // 缓存计算结果：只有消息列表/筛选变化才重算（避免消息风暴下每帧全表反转+过滤）
+    val filtered = remember2(messages to Triple(macFilter, codeFilter, msgTypeFilter)) {
+        messages.reversed().filter { e ->
+            (macFilter.isBlank() || e.topic.uppercase().contains(macFilter.uppercase())) &&
+                (codeFilter.isBlank() || codeOf(e.payload).equals(codeFilter, ignoreCase = true)) &&
+                (msgTypeFilter.isBlank() || messageTypeOf(e.payload).equals(msgTypeFilter, ignoreCase = true))
+        }
     }
 
     Column(modifier = Modifier.fillMaxSize().padding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -139,6 +146,26 @@ fun MqttClientScreen() {
         }
         if (state == MqttClientState.CONNECTING) {
             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        }
+
+        // 模式切换：实时 / 历史查询（本地库分页查询，消息风暴不进内存）
+        var historyMode by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FilterChip(
+                selected = !historyMode,
+                onClick = { historyMode = false },
+                label = { Text("实时") },
+            )
+            FilterChip(
+                selected = historyMode,
+                onClick = { historyMode = true },
+                label = { Text("历史查询（本地库）") },
+            )
+        }
+
+        if (historyMode) {
+            HistoryQuerySection()
+            return@Column
         }
 
         // MAC 筛选
@@ -283,4 +310,121 @@ fun MqttClientScreen() {
 @Composable
 private fun <K, R> remember2(key: K, calc: () -> R): R {
     return androidx.compose.runtime.remember(key) { calc() }
+}
+
+/** 历史查询：本地 SQLite 分页查询 MQTT 消息（topic/payload 模糊过滤 + 加载更多 + 清空）。 */
+@Composable
+private fun HistoryQuerySection() {
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var topicLike by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf("") }
+    var payloadLike by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf("") }
+    var results by androidx.compose.runtime.remember {
+        androidx.compose.runtime.mutableStateOf(listOf<com.atlantz.debugassist.net.mqtt.MqttMessageEvent>())
+    }
+    var total by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(0L) }
+    var busy by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
+
+    fun query(loadMore: Boolean) {
+        val beforeTs = if (loadMore && results.isNotEmpty()) results.last().timestamp else null
+        scope.launch {
+            busy = true
+            try {
+                val (list, cnt) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    val l = com.atlantz.debugassist.net.mqtt.MqttLogStore.query(
+                        topicLike.trim().takeIf { it.isNotBlank() },
+                        payloadLike.trim().takeIf { it.isNotBlank() },
+                        100,
+                        beforeTs,
+                    )
+                    val c = com.atlantz.debugassist.net.mqtt.MqttLogStore.count(
+                        topicLike.trim().takeIf { it.isNotBlank() },
+                        payloadLike.trim().takeIf { it.isNotBlank() },
+                    )
+                    l to c
+                }
+                results = if (loadMore) results + list else list
+                total = cnt
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(
+            value = topicLike,
+            onValueChange = { topicLike = it },
+            label = { Text("topic 包含（如 MAC 或 gateway）") },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            textStyle = MaterialTheme.typography.labelMedium,
+        )
+        OutlinedTextField(
+            value = payloadLike,
+            onValueChange = { payloadLike = it },
+            label = { Text("payload 包含") },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            textStyle = MaterialTheme.typography.labelMedium,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { query(false) }, enabled = !busy) { Text("查询") }
+            OutlinedButton(
+                onClick = {
+                    com.atlantz.debugassist.net.mqtt.MqttLogStore.clear()
+                    results = emptyList(); total = 0
+                },
+                enabled = !busy,
+            ) { Text("清空日志库") }
+        }
+        Text(
+            "共 $total 条" + if (results.isNotEmpty()) "，已加载 ${results.size} 条" else "",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.outline,
+        )
+        LazyColumn(
+            modifier = Modifier.fillMaxWidth().height(420.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            items(results) { e ->
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(
+                                e.topic,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontFamily = FontFamily.Monospace,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(e.time, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
+                        }
+                        Text(
+                            e.payload.take(600),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace,
+                            maxLines = 3,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+            if (results.isNotEmpty() && results.size < total) {
+                item {
+                    Button(onClick = { query(true) }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                        Text(if (busy) "加载中..." else "加载更多")
+                    }
+                }
+            }
+            if (results.isEmpty() && !busy) {
+                item {
+                    Text(
+                        "（无结果。先点「查询」，或消息还没产生）",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.outline,
+                    )
+                }
+            }
+        }
+    }
 }
