@@ -1215,7 +1215,8 @@ private fun AcGatewayControlDialog(
     var values by remember { mutableStateOf(emptyMap<String, String>()) }
     var status by rememberSaveable { mutableStateOf("") }
     var busy by rememberSaveable { mutableStateOf(true) }
-    // 多选通道：控制命令一次性下发到所有选中的空调
+    // 多选模式：开启后通道可多选并批量下发；默认单选
+    var multiMode by rememberSaveable { mutableStateOf(false) }
     var selectedChannels by remember { mutableStateOf(setOf(1)) }
     // 通道图（"1"=有空调的通道）；未拿到时全部 16 通道可用
     var activeChannels by rememberSaveable { mutableStateOf(listOf(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16)) }
@@ -1271,8 +1272,10 @@ private fun AcGatewayControlDialog(
             val err = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 vm.controlSet(device.deviceName, props)
             }
-            status = if (err == null) "$label($v) 已下发到 ${chans.size} 台空调（通道 ${chans.joinToString(",")}）"
-            else "下发失败: $err"
+            status = if (err == null) {
+                if (multiMode) "$label($v) 已下发到 ${chans.size} 台空调（通道 ${chans.joinToString(",")}）"
+                else "$label($v) 已下发（通道 ${chans.joinToString(",")}）"
+            } else "下发失败: $err"
             if (err == null) values = values + props
             busy = false
         }
@@ -1318,10 +1321,28 @@ private fun AcGatewayControlDialog(
                         }
                     }
                     // 通道选择
-                    Text(
-                        "选择通道（${activeChannels.size} 台，可多选一起控制，已选 ${selectedChannels.size} 台）",
-                        style = MaterialTheme.typography.titleSmall,
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "选择通道（${activeChannels.size} 台" +
+                                if (multiMode) "，多选模式：已选 ${selectedChannels.size} 台）" else "）",
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        androidx.compose.material3.FilterChip(
+                            selected = multiMode,
+                            onClick = {
+                                multiMode = !multiMode
+                                if (!multiMode) {
+                                    // 退出多选：收敛为第一个选中通道
+                                    selectedChannels = setOf(selectedChannels.firstOrNull() ?: 1)
+                                }
+                            },
+                            label = { Text("多选", style = MaterialTheme.typography.labelSmall) },
+                        )
+                    }
                     @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
                     androidx.compose.foundation.layout.FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1330,10 +1351,12 @@ private fun AcGatewayControlDialog(
                             androidx.compose.material3.FilterChip(
                                 selected = n in selectedChannels,
                                 onClick = {
-                                    selectedChannels = if (n in selectedChannels) {
-                                        val left = selectedChannels - n
-                                        left.ifEmpty { setOf(n) }
-                                    } else selectedChannels + n
+                                    selectedChannels = if (multiMode) {
+                                        if (n in selectedChannels) {
+                                            val left = selectedChannels - n
+                                            left.ifEmpty { setOf(n) }
+                                        } else selectedChannels + n
+                                    } else setOf(n)
                                 },
                                 label = { Text("$n", style = MaterialTheme.typography.labelSmall) },
                             )
