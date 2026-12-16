@@ -131,9 +131,8 @@ fun AppScaffold() {
                                 com.atlantz.debugassist.net.scan.GwType.PLC -> "plc中枢网关"
                                 else -> "设备"
                             }
-                            val cid = clientIds[dip] ?: macs[dip] ?: ""
-                            val macText = if (cid.contains(":")) cid
-                                else cid.chunked(2).joinToString(":").uppercase()
+                            // clientId 形式（无冒号大写），如 4C5A001DEF70
+                            val cid = (clientIds[dip] ?: macs[dip] ?: "").replace(":", "").uppercase()
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -161,9 +160,9 @@ fun AppScaffold() {
                                             else -> MaterialTheme.colorScheme.outline
                                         },
                                     )
-                                    if (macText.isNotBlank()) {
+                                    if (cid.isNotBlank()) {
                                         Text(
-                                            "MAC $macText",
+                                            cid,
                                             style = MaterialTheme.typography.labelSmall,
                                             fontFamily = FontFamily.Monospace,
                                             color = MaterialTheme.colorScheme.outline,
