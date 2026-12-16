@@ -713,11 +713,15 @@ private fun DeviceListTab(vm: GatewayDetailViewModel) {
             }
             o.devices.forEach { d ->
                 val meta = deviceMeta[d.deviceName]
+                // 传感器类（水浸/门窗/烟雾/红外等）无开关属性，不显示点名按钮
+                val canIdentify = !listOf("传感器", "磁", "烟", "水浸", "探测", "门磁")
+                    .any { (d.productName + d.displayName).contains(it) }
                 ZigbeeDeviceCard(
                     d = d,
                     meta = meta,
                     onControl = { controlDevice = d },
                     onIdentify = { mac, pk, cb -> vm.identifyDevice(mac, pk, cb) },
+                    canIdentify = canIdentify,
                     onUpgrade = {
                         otaTarget = OtaTarget(
                             targetMac = d.deviceName,
@@ -811,6 +815,7 @@ private fun ZigbeeDeviceCard(
     onUpgrade: () -> Unit,
     onDelete: () -> Unit,
     onIdentify: (String, String, (String?) -> Unit) -> Unit = { _, _, _ -> },
+    canIdentify: Boolean = true,
 ) {
     Card(
         modifier = Modifier
@@ -870,25 +875,22 @@ private fun ZigbeeDeviceCard(
                     TextButton(onClick = onControl, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp)) {
                         Text("控制", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                     }
-                    var idying = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
-                    var toggleErr = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
-                    TextButton(
-                        onClick = {
-                            idying.value = true
-                            onIdentify(d.deviceName, d.productKey) { err ->
-                                idying.value = false
-                                // err = null 成功；否则按钮短暂显示错误
-                                if (err != null) toggleErr.value = err
-                            }
-                        },
-                        enabled = !idying.value,
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp),
-                    ) {
-                        Text(
-                            if (idying.value) "点名中" else "点名",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.tertiary,
-                        )
+                    if (canIdentify) {
+                        var idying = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+                        TextButton(
+                            onClick = {
+                                idying.value = true
+                                onIdentify(d.deviceName, d.productKey) { err -> idying.value = false }
+                            },
+                            enabled = !idying.value,
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp),
+                        ) {
+                            Text(
+                                if (idying.value) "点名中" else "点名",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.tertiary,
+                            )
+                        }
                     }
                 }
                 TextButton(onClick = onUpgrade, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp)) {
