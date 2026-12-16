@@ -1215,7 +1215,8 @@ private fun AcGatewayControlDialog(
     var values by remember { mutableStateOf(emptyMap<String, String>()) }
     var status by rememberSaveable { mutableStateOf("") }
     var busy by rememberSaveable { mutableStateOf(true) }
-    var channel by rememberSaveable { mutableStateOf(1) }
+    // 多选通道：控制命令一次性下发到所有选中的空调
+    var selectedChannels by remember { mutableStateOf(setOf(1)) }
     // 通道图（"1"=有空调的通道）；未拿到时全部 16 通道可用
     var activeChannels by rememberSaveable { mutableStateOf(listOf(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16)) }
 
@@ -1235,7 +1236,8 @@ private fun AcGatewayControlDialog(
                 }
                 if (withValues.isNotEmpty()) {
                     activeChannels = withValues
-                    if (channel !in withValues) channel = withValues.first()
+                    selectedChannels = selectedChannels.filter { it in withValues }.toSet()
+                        .ifEmpty { setOf(withValues.first()) }
                 } else {
                     // 属性全空时兜底：通道图日志（最新一次上报）
                     val map = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -1245,7 +1247,8 @@ private fun AcGatewayControlDialog(
                         val chans = map.mapIndexed { i, c -> if (c == '1') i + 1 else null }.filterNotNull()
                         if (chans.isNotEmpty()) {
                             activeChannels = chans
-                            if (channel !in chans) channel = chans.first()
+                            selectedChannels = selectedChannels.filter { it in chans }.toSet()
+                                .ifEmpty { setOf(chans.first()) }
                         }
                     }
                 }
@@ -1259,24 +1262,32 @@ private fun AcGatewayControlDialog(
     }
     androidx.compose.runtime.LaunchedEffect(device.deviceName) { load() }
 
-    fun send(key: String, v: String, label: String) {
+    /** 批量下发：一次控制所有选中通道（多台空调一起动作）。 */
+    fun send(prefix: String, v: String, label: String) {
         scope.launch {
             busy = true
+            val chans = selectedChannels.toList()
+            val props = chans.associate { "%02d".format(it).let { ch -> "${prefix}_$ch" to v } }
             val err = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                vm.controlSet(device.deviceName, mapOf(key to v))
+                vm.controlSet(device.deviceName, props)
             }
-            status = if (err == null) "$label($v) 已下发" else "下发失败: $err"
-            if (err == null) values = values + (key to v)
+            status = if (err == null) "$label($v) 已下发到 ${chans.size} 台空调（通道 ${chans.joinToString(",")}）"
+            else "下发失败: $err"
+            if (err == null) values = values + props
             busy = false
         }
     }
 
-    val ch = "%02d".format(channel)
+    // 显示当前值用第一个选中通道
+    val ch = "%02d".format(selectedChannels.firstOrNull() ?: 1)
     fun cur(prefix: String) = values["${prefix}_$ch"]?.takeIf { it.isNotBlank() }
 
     androidx.compose.material3.AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("空调控制 · 通道$channel") },
+        title = {
+            val chans = selectedChannels.joinToString(",")
+            Text("空调控制 · 通道$chans")
+        },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -1308,7 +1319,7 @@ private fun AcGatewayControlDialog(
                     }
                     // 通道选择
                     Text(
-                        "选择通道（${activeChannels.size} 台）",
+                        "选择通道（${activeChannels.size} 台，可多选一起控制，已选 ${selectedChannels.size} 台）",
                         style = MaterialTheme.typography.titleSmall,
                     )
                     @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
@@ -1317,8 +1328,13 @@ private fun AcGatewayControlDialog(
                     ) {
                         activeChannels.forEach { n ->
                             androidx.compose.material3.FilterChip(
-                                selected = channel == n,
-                                onClick = { channel = n },
+                                selected = n in selectedChannels,
+                                onClick = {
+                                    selectedChannels = if (n in selectedChannels) {
+                                        val left = selectedChannels - n
+                                        left.ifEmpty { setOf(n) }
+                                    } else selectedChannels + n
+                                },
                                 label = { Text("$n", style = MaterialTheme.typography.labelSmall) },
                             )
                         }
@@ -1341,7 +1357,7 @@ private fun AcGatewayControlDialog(
                         listOf("0" to "关闭", "1" to "开启").forEach { (v, label) ->
                             androidx.compose.material3.FilterChip(
                                 selected = cur("power") == v,
-                                onClick = { send("power_$ch", v, label) },
+                                onClick = { send("power", v, label) },
                                 enabled = !busy,
                                 label = { Text(label, style = MaterialTheme.typography.labelSmall) },
                             )
@@ -1357,7 +1373,7 @@ private fun AcGatewayControlDialog(
                         listOf("0" to "制冷", "1" to "制热", "2" to "送风", "3" to "除湿").forEach { (v, label) ->
                             androidx.compose.material3.FilterChip(
                                 selected = cur("mode") == v,
-                                onClick = { send("mode_$ch", v, label) },
+                                onClick = { send("mode", v, label) },
                                 enabled = !busy,
                                 label = { Text(label, style = MaterialTheme.typography.labelSmall) },
                             )
@@ -1373,7 +1389,7 @@ private fun AcGatewayControlDialog(
                         listOf("0" to "自动", "1" to "一级", "2" to "二级", "3" to "三级").forEach { (v, label) ->
                             androidx.compose.material3.FilterChip(
                                 selected = cur("fan_level") == v,
-                                onClick = { send("fan_level_$ch", v, label) },
+                                onClick = { send("fan_level", v, label) },
                                 enabled = !busy,
                                 label = { Text(label, style = MaterialTheme.typography.labelSmall) },
                             )
@@ -1386,7 +1402,7 @@ private fun AcGatewayControlDialog(
                         OutlinedButton(
                             onClick = {
                                 val t = (cur("target_temperature")?.toIntOrNull() ?: 26) - 1
-                                if (t >= 16) send("target_temperature_$ch", t.toString(), "${t}°C")
+                                if (t >= 16) send("target_temperature", t.toString(), "${t}°C")
                             },
                             enabled = !busy,
                         ) { Text("−") }
@@ -1398,7 +1414,7 @@ private fun AcGatewayControlDialog(
                         OutlinedButton(
                             onClick = {
                                 val t = (cur("target_temperature")?.toIntOrNull() ?: 26) + 1
-                                if (t <= 32) send("target_temperature_$ch", t.toString(), "${t}°C")
+                                if (t <= 32) send("target_temperature", t.toString(), "${t}°C")
                             },
                             enabled = !busy,
                         ) { Text("+") }
