@@ -107,11 +107,16 @@ fun AppScaffold() {
                 TopAppBar(
                     title = {
                         // 网关详情页：标题区显示 类型 + 连接状态/IP/MAC（与三条杠同一行）
-                        if (currentDestination?.route == "gateway_detail?ip={ip}&type={type}") {
+                        // 覆盖两个入口：gateway_detail 路由与「已连接网关」Tab（gateways）
+                        val onDetail = currentDestination?.route == "gateway_detail?ip={ip}&type={type}" ||
+                            currentDestination?.route == "gateways"
+                        if (onDetail) {
                             val sessions by GatewaySessionRegistry.sessions.collectAsState()
                             val clientIds by GatewaySessionRegistry.clientIds.collectAsState()
                             val macs by GatewaySessionRegistry.macs.collectAsState()
-                            val dip = backStackEntry?.arguments?.getString("ip") ?: ""
+                            val dip = backStackEntry?.arguments?.getString("ip")
+                                ?.takeIf { it.isNotBlank() }
+                                ?: GatewaySessionRegistry.currentIp.collectAsState().value ?: ""
                             val s = sessions.firstOrNull { it.ip == dip }
                             val sshState by s?.ssh?.state?.collectAsState()
                                 ?: androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(null) }

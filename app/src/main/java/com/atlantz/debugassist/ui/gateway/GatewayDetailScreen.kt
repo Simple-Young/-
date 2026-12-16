@@ -115,38 +115,6 @@ fun GatewayDetailScreen(
             com.atlantz.debugassist.net.scan.GwType.PLC -> "plc中枢网关"
             com.atlantz.debugassist.net.scan.GwType.GENERIC -> "设备"
         }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            // 左：网关类型（紧邻侧边栏三条杠下方）
-            Text(
-                typeLabel,
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.primary,
-            )
-            // 右：连接状态 + IP 地址
-            Column(horizontalAlignment = Alignment.End) {
-                Text(
-                    stateText,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = when (state) {
-                        SshState.CONNECTED, TelnetState.CONNECTED -> MaterialTheme.colorScheme.primary
-                        SshState.CONNECTING, TelnetState.CONNECTING -> MaterialTheme.colorScheme.tertiary
-                        else -> MaterialTheme.colorScheme.outline
-                    },
-                )
-                Text(
-                    ip,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontFamily = FontFamily.Monospace,
-                    color = MaterialTheme.colorScheme.outline,
-                )
-            }
-        }
         androidx.compose.material3.ScrollableTabRow(
             selectedTabIndex = tab.coerceIn(0, tabs.size - 1),
             edgePadding = 8.dp,
