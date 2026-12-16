@@ -717,6 +717,7 @@ private fun DeviceListTab(vm: GatewayDetailViewModel) {
                     d = d,
                     meta = meta,
                     onControl = { controlDevice = d },
+                    onIdentify = { mac, cb -> vm.identifyDevice(mac, cb) },
                     onUpgrade = {
                         otaTarget = OtaTarget(
                             targetMac = d.deviceName,
@@ -809,6 +810,7 @@ private fun ZigbeeDeviceCard(
     onControl: () -> Unit,
     onUpgrade: () -> Unit,
     onDelete: () -> Unit,
+    onIdentify: (String, (String?) -> Unit) -> Unit = { _, _ -> },
 ) {
     Card(
         modifier = Modifier
@@ -867,6 +869,21 @@ private fun ZigbeeDeviceCard(
                 if (d.online) {
                     TextButton(onClick = onControl, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp)) {
                         Text("控制", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                    }
+                    var idying = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+                    TextButton(
+                        onClick = {
+                            idying.value = true
+                            onIdentify(d.deviceName) { err -> idying.value = false }
+                        },
+                        enabled = !idying.value,
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp),
+                    ) {
+                        Text(
+                            if (idying.value) "点名中" else "点名",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.tertiary,
+                        )
                     }
                 }
                 TextButton(onClick = onUpgrade, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp)) {

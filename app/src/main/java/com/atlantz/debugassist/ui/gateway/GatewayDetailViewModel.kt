@@ -622,6 +622,16 @@ class GatewayDetailViewModel(
     }
 
     /** 删除子设备（POST /device/remove），成功后刷新列表与数据库元数据。 */
+    /** 点名：让设备闪烁/鸣响定位（POST /api/v1/device/identify）。 */
+    fun identifyDevice(deviceName: String, onResult: (String?) -> Unit) {
+        viewModelScope.launch {
+            val err = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { api.identify(deviceName) }.getOrElse { it.message }
+            }
+            onResult(err)
+        }
+    }
+
     fun deleteDevice(deviceName: String) {
         viewModelScope.launch {
             _overviewLoading.value = true

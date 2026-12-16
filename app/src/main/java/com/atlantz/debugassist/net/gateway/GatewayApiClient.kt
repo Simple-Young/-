@@ -131,6 +131,13 @@ class GatewayApiClient(private val host: String, private val httpPort: Int) {
         return if (token.isNullOrBlank()) "未返回 token" else null
     }
 
+    /** 点名（identify）：设备闪烁/鸣响以便现场定位。 */
+    suspend fun identify(deviceId: String): String? {
+        if (token == null) runCatching { login() }
+        return ok(http("POST", "/device/identify", """{"deviceId":"$deviceId"}"""))?.let { null }
+            ?: "点名失败"
+    }
+
     /**
      * 本地场景列表（POST /scene/get 逐个取详情）。
      * GET /scene/list 无需 token；/scene/get 为 POST JSON {sceneId}。
