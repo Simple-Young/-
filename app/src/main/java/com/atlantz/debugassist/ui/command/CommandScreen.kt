@@ -7,7 +7,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.Alignment
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -241,6 +245,45 @@ fun CommandScreen() {
     var payload by rememberSaveable { mutableStateOf("") }
     var status by rememberSaveable { mutableStateOf("") }
 
+    // ---- 空调网关：子设备多选（从中枢设备列表拉取，下发时逐台发送） ----
+    val isAcGateway = devType.label.contains("空调网关") && !devType.isGateway
+    var acDevices by remember { mutableStateOf(listOf<Pair<String, String>>()) } // (显示名, MAC)
+    var acLoading by rememberSaveable { mutableStateOf(false) }
+    var acHint by rememberSaveable { mutableStateOf("") }
+    var selectedAcMacs by remember { mutableStateOf(setOf<String>()) }
+    var showAcDialog by remember { mutableStateOf(false) }
+
+    fun loadAcDevices() {
+        val hubIp = registry.sessions.value
+            .firstOrNull { it.type == GwType.ZIGBEE }?.ip
+        if (hubIp == null) {
+            acHint = "未连接 zigbee 中枢网关，先在扫描页连接"; return
+        }
+        scope.launch {
+            acLoading = true; acHint = "加载中枢设备列表..."
+            try {
+                val list = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    val api = com.atlantz.debugassist.net.gateway.GatewayApiClient(hubIp, 8080)
+                    api.fetchOverview().devices
+                }
+                val ac = list.filter { (it.productName + it.displayName).contains("空调") }
+                // 空调相关优先；没有匹配则展示全部子设备供挑选
+                acDevices = (if (ac.isNotEmpty()) ac else list).map {
+                    (it.displayName.ifBlank { it.productName }) to it.deviceName
+                }
+                acHint = if (ac.isNotEmpty()) "共 ${ac.size} 台空调设备"
+                    else "（无名称含「空调」的子设备，已展示全部 ${list.size} 台）"
+            } catch (e: Exception) {
+                acHint = "加载失败: ${e.message}"
+            } finally {
+                acLoading = false
+            }
+        }
+    }
+    LaunchedEffect(isAcGateway, gwMac) {
+        if (isAcGateway && gwMac.isNotBlank() && acDevices.isEmpty()) loadAcDevices()
+    }
+
     fun genCommand() {
         val gt = gwType ?: run { status = "请选择网关类型"; return }
         val mac = gwMac.trim().uppercase()
@@ -348,14 +391,28 @@ fun CommandScreen() {
                 .firstOrNull { it.type == GwType.ZIGBEE }?.ip
                 ?: (com.atlantz.debugassist.util.NetUtil.localIpv4Addresses().firstOrNull()
                     ?.substringBeforeLast('.') ?: "192.168.31") + ".201"
+            val acTargets = selectedAcMacs.toList()
             scope.launch {
                 status = "连接中枢网关 broker $ip:1883 ..."
                 val w = com.atlantz.debugassist.net.gateway.HubMqttConnection.ensure(ip)
                 if (w == null) {
                     status = "连接网关 broker 失败"; return@launch
                 }
-                w.publishRaw(topic, payload, qos = 1)
-                status = "已发布到网关 broker $ip:1883 → $topic"
+                if (isAcGateway && acTargets.size > 1) {
+                    // 空调多选：逐台替换子设备 MAC 生成并下发
+                    var ok = 0
+                    acTargets.forEach { m ->
+                        subMac = m
+                        genCommand()
+                        if (topic.isNotBlank()) {
+                            w.publishRaw(topic, payload, qos = 1); ok++
+                        }
+                    }
+                    status = "已逐台下发 $ok/${acTargets.size} 台空调设备"
+                } else {
+                    w.publishRaw(topic, payload, qos = 1)
+                    status = "已发布到网关 broker $ip:1883 → $topic"
+                }
             }
         } else {
             // 云端 HTTP API（网页版同款）：POST {clientId, topic, message}
@@ -364,8 +421,33 @@ fun CommandScreen() {
                 "https://platform-test.ikingcity.com/api/v2/mqtt/cmd/send"
             else
                 "https://platform.ikingcity.com/api/v2/mqtt/cmd/send"
+            val acTargets = selectedAcMacs.toList()
             scope.launch {
                 status = "云端下发中（$urlStr）..."
+                if (isAcGateway && acTargets.size > 1) {
+                    var ok = 0
+                    acTargets.forEach { m ->
+                        subMac = m
+                        genCommand()
+                        if (topic.isBlank()) return@forEach
+                        val r = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            runCatching {
+                                val body = org.json.JSONObject()
+                                    .put("clientId", mac)
+                                    .put("topic", topic)
+                                    .put("message", payload)
+                                val conn = java.net.URL(urlStr).openConnection() as java.net.HttpURLConnection
+                                conn.requestMethod = "POST"; conn.doOutput = true
+                                conn.setRequestProperty("Content-Type", "application/json")
+                                conn.connectTimeout = 10000
+                                conn.outputStream.use { it.write(body.toString().toByteArray()) }
+                                conn.inputStream.bufferedReader().readText()
+                            }.getOrElse { "ERR:${it.message}" }
+                        }
+                        if (!r.startsWith("ERR")) ok++
+                    }
+                    status = "云端已逐台下发 $ok/${acTargets.size} 台空调设备"
+                } else {
                 val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                     runCatching {
                         val body = org.json.JSONObject()
@@ -385,6 +467,7 @@ fun CommandScreen() {
                     }.getOrElse { "发送失败: ${it.message}" }
                 }
                 status = "云端下发结果：$result"
+                }
             }
         }
     }
@@ -478,7 +561,39 @@ fun CommandScreen() {
                         )
                     }
                     if (!devType.isGateway) {
-                        OutlinedTextField(
+                        if (isAcGateway) {
+                            // 空调网关：多选多个空调设备（从中枢设备列表拉取）
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Button(onClick = { showAcDialog = true }, enabled = !acLoading) {
+                                    Text(if (selectedAcMacs.isEmpty()) "选择空调设备" else "已选 ${selectedAcMacs.size} 台")
+                                }
+                                OutlinedButton(onClick = { loadAcDevices() }, enabled = !acLoading) {
+                                    Text(if (acLoading) "加载中..." else "重新加载")
+                                }
+                            }
+                            if (acHint.isNotBlank()) {
+                                Text(acHint, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
+                            }
+                            if (selectedAcMacs.isNotEmpty()) {
+                                @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+                                androidx.compose.foundation.layout.FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    selectedAcMacs.forEach { m ->
+                                        FilterChip(
+                                            selected = true,
+                                            onClick = { selectedAcMacs = selectedAcMacs - m },
+                                            label = { Text(m.takeLast(6), style = MaterialTheme.typography.labelSmall) },
+                                        )
+                                    }
+                                }
+                                Text(
+                                    "下发时逐台发送到每个选中的空调设备",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.outline,
+                                )
+                            }
+                        } else OutlinedTextField(
                             value = subMac,
                             onValueChange = { subMac = it },
                             label = { Text("子设备 MAC 地址") },
@@ -594,6 +709,14 @@ fun CommandScreen() {
                         enabled = topic.isNotBlank() && (channel != "local" || mqttState != MqttClientState.CONNECTING),
                     ) { Text(if (channel == "local") "直连下发" else "云端下发") }
                 }
+                if (showAcDialog) {
+                    AcSelectDialog(
+                        devices = acDevices,
+                        selected = selectedAcMacs,
+                        onConfirm = { selectedAcMacs = it },
+                        onDismiss = { showAcDialog = false },
+                    )
+                }
                 if (topic.isNotBlank()) {
                     Text(
                         "Topic\n$topic",
@@ -627,4 +750,56 @@ fun CommandScreen() {
             }
         }
     }
+}
+
+/** 空调设备多选弹窗：从已加载的中枢设备列表勾选多台，确定后加入已选集合。 */
+@Composable
+private fun AcSelectDialog(
+    devices: List<Pair<String, String>>,
+    selected: Set<String>,
+    onConfirm: (Set<String>) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var picked by androidx.compose.runtime.remember {
+        androidx.compose.runtime.mutableStateOf(selected)
+    }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("选择空调设备（${picked.size} 台）") },
+        text = {
+            @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+            androidx.compose.foundation.layout.FlowRow(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                devices.forEach { (name, mac) ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { },
+                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                    ) {
+                        androidx.compose.material3.Checkbox(
+                            checked = mac in picked,
+                            onCheckedChange = {
+                                picked = if (it) picked + mac else picked - mac
+                            },
+                        )
+                        Column {
+                            Text(name, style = MaterialTheme.typography.bodySmall)
+                            Text(
+                                mac,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontFamily = FontFamily.Monospace,
+                                color = MaterialTheme.colorScheme.outline,
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = { onConfirm(picked); onDismiss() }) { Text("确定") }
+        },
+        dismissButton = {
+            OutlinedButton(onClick = onDismiss) { Text("取消") }
+        },
+    )
 }

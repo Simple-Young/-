@@ -168,67 +168,11 @@ fun MqttClientScreen() {
             return@Column
         }
 
-        // MAC 筛选
-        Text("按 MAC 筛选", style = MaterialTheme.typography.titleSmall)
-        androidx.compose.foundation.layout.FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            FilterChip(
-                selected = macFilter.isBlank(),
-                onClick = { macFilter = "" },
-                label = { Text("全部", style = MaterialTheme.typography.labelSmall) },
-            )
-            macs.take(8).forEach { mac ->
-                FilterChip(
-                    selected = macFilter.equals(mac, ignoreCase = true),
-                    onClick = { macFilter = if (macFilter.equals(mac, true)) "" else mac },
-                    label = {
-                        Text(
-                            mac.takeLast(6),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontFamily = FontFamily.Monospace,
-                        )
-                    },
-                )
-            }
-        }
-
-        // code 筛选
-        Text("按 code 筛选", style = MaterialTheme.typography.titleSmall)
-        androidx.compose.foundation.layout.FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            FilterChip(
-                selected = codeFilter.isBlank(),
-                onClick = { codeFilter = "" },
-                label = { Text("全部", style = MaterialTheme.typography.labelSmall) },
-            )
-            codes.take(8).forEach { c ->
-                FilterChip(
-                    selected = codeFilter.equals(c, ignoreCase = true),
-                    onClick = { codeFilter = if (codeFilter.equals(c, true)) "" else c },
-                    label = { Text(c, style = MaterialTheme.typography.labelSmall) },
-                )
-            }
-        }
-
-        // messageType 筛选
-        Text("按 messageType 筛选", style = MaterialTheme.typography.titleSmall)
-        androidx.compose.foundation.layout.FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            FilterChip(
-                selected = msgTypeFilter.isBlank(),
-                onClick = { msgTypeFilter = "" },
-                label = { Text("全部", style = MaterialTheme.typography.labelSmall) },
-            )
-            msgTypes.take(8).forEach { t ->
-                FilterChip(
-                    selected = msgTypeFilter.equals(t, ignoreCase = true),
-                    onClick = { msgTypeFilter = if (msgTypeFilter.equals(t, true)) "" else t },
-                    label = { Text(t, style = MaterialTheme.typography.labelSmall) },
-                )
-            }
+        // 三个筛选合并为一行下拉框（原来三排 chip 太占空间，日志被挤到屏幕外）
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterDropdown("MAC", macs.take(12), macFilter, Modifier.weight(1f)) { macFilter = it }
+            FilterDropdown("code", codes.take(12), codeFilter, Modifier.weight(1f)) { codeFilter = it }
+            FilterDropdown("type", msgTypes.take(12), msgTypeFilter, Modifier.weight(1f)) { msgTypeFilter = it }
         }
 
         // 消息列表（最新在最上）
@@ -424,6 +368,64 @@ private fun HistoryQuerySection() {
                         color = MaterialTheme.colorScheme.outline,
                     )
                 }
+            }
+        }
+    }
+}
+
+/** 紧凑下拉筛选框：label 为空显示「全部」，选中项高亮；选择即生效。 */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun FilterDropdown(
+    label: String,
+    options: List<String>,
+    selected: String,
+    modifier: Modifier = Modifier,
+    onSelect: (String) -> Unit,
+) {
+    var expanded by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    androidx.compose.material3.ExposedDropdownMenuBox(
+        expanded = expanded,
+        onExpandedChange = { expanded = it },
+        modifier = modifier,
+    ) {
+        androidx.compose.material3.OutlinedTextField(
+            value = if (selected.isBlank()) "全部" else selected,
+            onValueChange = {},
+            readOnly = true,
+            label = { Text(label, style = MaterialTheme.typography.labelSmall) },
+            textStyle = MaterialTheme.typography.labelSmall,
+            modifier = Modifier
+                .menuAnchor()
+                .fillMaxWidth(),
+            singleLine = true,
+            trailingIcon = { androidx.compose.material3.ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
+        )
+        ExposedDropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+        ) {
+            androidx.compose.material3.DropdownMenuItem(
+                text = { Text("全部", style = MaterialTheme.typography.labelSmall) },
+                onClick = {
+                    onSelect("")
+                    expanded = false
+                },
+            )
+            options.forEach { opt ->
+                androidx.compose.material3.DropdownMenuItem(
+                    text = {
+                        Text(
+                            opt,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace,
+                        )
+                    },
+                    onClick = {
+                        onSelect(opt)
+                        expanded = false
+                    },
+                )
             }
         }
     }
