@@ -96,15 +96,14 @@ fun GatewayDetailScreen(
     val info by vm.gwInfo.collectAsState()
 
     val stateText = when (state) {
-        SshState.CONNECTED, TelnetState.CONNECTED -> "已连接 $ip"
+        SshState.CONNECTED, TelnetState.CONNECTED -> "已连接"
         SshState.CONNECTING, TelnetState.CONNECTING -> "连接中..."
         SshState.ERROR, TelnetState.ERROR -> "连接错误"
         else -> "未连接"
     }
     val header = buildString {
-        append(stateText)
         info?.let {
-            append("  ${it.model}  OTA:${it.otaVersion}")
+            append("${it.model}  OTA:${it.otaVersion}")
             append("  HTTP:${it.httpPort} MQTT:${it.mqttPort}")
         }
     }
@@ -123,19 +122,31 @@ fun GatewayDetailScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            // 左：网关类型（紧邻侧边栏三条杠下方）
             Text(
                 typeLabel,
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.primary,
             )
-            Text(
-                ip,
-                style = MaterialTheme.typography.labelMedium,
-                fontFamily = FontFamily.Monospace,
-                color = MaterialTheme.colorScheme.outline,
-            )
+            // 右：连接状态 + IP 地址
+            Column(horizontalAlignment = Alignment.End) {
+                Text(
+                    stateText,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = when (state) {
+                        SshState.CONNECTED, TelnetState.CONNECTED -> MaterialTheme.colorScheme.primary
+                        SshState.CONNECTING, TelnetState.CONNECTING -> MaterialTheme.colorScheme.tertiary
+                        else -> MaterialTheme.colorScheme.outline
+                    },
+                )
+                Text(
+                    ip,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontFamily = FontFamily.Monospace,
+                    color = MaterialTheme.colorScheme.outline,
+                )
+            }
         }
-        StatusBar(text = header)
         androidx.compose.material3.ScrollableTabRow(
             selectedTabIndex = tab.coerceIn(0, tabs.size - 1),
             edgePadding = 8.dp,
