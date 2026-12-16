@@ -871,10 +871,15 @@ private fun ZigbeeDeviceCard(
                         Text("控制", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                     }
                     var idying = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+                    var toggleErr = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
                     TextButton(
                         onClick = {
                             idying.value = true
-                            onIdentify(d.deviceName) { err -> idying.value = false }
+                            onIdentify(d.deviceName) { err ->
+                                idying.value = false
+                                // err = null 成功；否则按钮短暂显示错误
+                                if (err != null) toggleErr.value = err
+                            }
                         },
                         enabled = !idying.value,
                         contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp),

@@ -622,11 +622,22 @@ class GatewayDetailViewModel(
     }
 
     /** 删除子设备（POST /device/remove），成功后刷新列表与数据库元数据。 */
-    /** 点名：让设备闪烁/鸣响定位（POST /api/v1/device/identify）。 */
+    /**
+     * 点名（toggle）：读设备当前开关属性并取反下发（开→关/关→开），
+     * 现场看到哪个设备动作即完成定位。返回 null=成功。
+     */
     fun identifyDevice(deviceName: String, onResult: (String?) -> Unit) {
         viewModelScope.launch {
             val err = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                runCatching { api.identify(deviceName) }.getOrElse { it.message }
+                runCatching {
+                    val values = controlGet(deviceName)
+                    // 找第一个值为 0/1 的开关属性（power/k1_power/k2_power…）
+                    val key = values.entries.firstOrNull { (k, v) ->
+                        k.contains("power", ignoreCase = true) && (v == "0" || v == "1")
+                    }?.key ?: return@runCatching "该设备无开关属性，无法 toggle"
+                    val next = if (values[key] == "1") "0" else "1"
+                    controlSet(deviceName, mapOf(key to next))
+                }.getOrElse { it.message }
             }
             onResult(err)
         }
