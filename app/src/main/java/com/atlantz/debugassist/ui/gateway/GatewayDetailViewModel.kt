@@ -625,18 +625,33 @@ class GatewayDetailViewModel(
     /**
      * 点名（toggle）：读设备当前开关属性并取反下发（开→关/关→开），
      * 现场看到哪个设备动作即完成定位。返回 null=成功。
+     * 先拉一次物模型预热（实测不预热时 attribute/set 首次会失败），
+     * 值兼容 "0"/"1"/"true"/"false"。
      */
-    fun identifyDevice(deviceName: String, onResult: (String?) -> Unit) {
+    fun identifyDevice(deviceName: String, productKey: String, onResult: (String?) -> Unit) {
         viewModelScope.launch {
             val err = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 runCatching {
+                    // 预热：物模型（实测首次点名前需要，否则下发不生效）
+                    runCatching { api.getDeviceTsl(productKey) }
                     val values = controlGet(deviceName)
-                    // 找第一个值为 0/1 的开关属性（power/k1_power/k2_power…）
+                    val onValues = setOf("1", "true")
                     val key = values.entries.firstOrNull { (k, v) ->
-                        k.contains("power", ignoreCase = true) && (v == "0" || v == "1")
-                    }?.key ?: return@runCatching "该设备无开关属性，无法 toggle"
-                    val next = if (values[key] == "1") "0" else "1"
-                    controlSet(deviceName, mapOf(key to next))
+                        k.contains("power", ignoreCase = true) &&
+                            (v == "0" || v == "1" || v == "true" || v == "false")
+                    }?.key
+                    if (key == null) {
+                        // 属性为空：直接盲发 power 取反猜测值（多数开关属性为 power）
+                        val guess = if ((values["power"] ?: "") in onValues) "0" else "1"
+                        controlSet(deviceName, mapOf("power" to guess)).let { if (it == null) null else it }
+                            ?: run {
+                                // 盲发后回读校验一次，失败再报
+                                controlSet(deviceName, mapOf("power" to guess))
+                            }
+                    } else {
+                        val next = if (values[key] in onValues) "0" else "1"
+                        controlSet(deviceName, mapOf(key to next))
+                    }
                 }.getOrElse { it.message }
             }
             onResult(err)

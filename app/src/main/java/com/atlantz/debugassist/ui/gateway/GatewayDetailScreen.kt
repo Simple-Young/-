@@ -717,7 +717,7 @@ private fun DeviceListTab(vm: GatewayDetailViewModel) {
                     d = d,
                     meta = meta,
                     onControl = { controlDevice = d },
-                    onIdentify = { mac, cb -> vm.identifyDevice(mac, cb) },
+                    onIdentify = { mac, pk, cb -> vm.identifyDevice(mac, pk, cb) },
                     onUpgrade = {
                         otaTarget = OtaTarget(
                             targetMac = d.deviceName,
@@ -810,7 +810,7 @@ private fun ZigbeeDeviceCard(
     onControl: () -> Unit,
     onUpgrade: () -> Unit,
     onDelete: () -> Unit,
-    onIdentify: (String, (String?) -> Unit) -> Unit = { _, _ -> },
+    onIdentify: (String, String, (String?) -> Unit) -> Unit = { _, _, _ -> },
 ) {
     Card(
         modifier = Modifier
@@ -875,7 +875,7 @@ private fun ZigbeeDeviceCard(
                     TextButton(
                         onClick = {
                             idying.value = true
-                            onIdentify(d.deviceName) { err ->
+                            onIdentify(d.deviceName, d.productKey) { err ->
                                 idying.value = false
                                 // err = null 成功；否则按钮短暂显示错误
                                 if (err != null) toggleErr.value = err
