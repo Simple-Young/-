@@ -396,6 +396,11 @@ fun CommandScreen() {
                     .put("join_second", (joinSeconds.toIntOrNull() ?: 60).toString())
             }
         }
+        // 所有命令统一带设备身份字段（部分分支 data.clear() 后在此补齐）：
+        // deviceId=网关 MAC、model=网关 model（zhiju.gateway.rg002 等）、parentDeviceId 为空
+        if (!data.containsKey("deviceId")) data["deviceId"] = mac
+        if (!data.containsKey("model")) data["model"] = gt.model
+        if (!data.containsKey("parentDeviceId")) data["parentDeviceId"] = ""
         val message = org.json.JSONObject().apply {
             put("controlType", controlType)
             put("data", org.json.JSONArray().put(org.json.JSONObject(data)))
