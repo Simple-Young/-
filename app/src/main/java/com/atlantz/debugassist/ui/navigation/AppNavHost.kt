@@ -105,7 +105,69 @@ fun AppScaffold() {
         Scaffold(
             topBar = {
                 TopAppBar(
-                    title = {},
+                    title = {
+                        // 网关详情页：标题区显示 类型 + 连接状态/IP/MAC（与三条杠同一行）
+                        if (currentDestination?.route == "gateway_detail?ip={ip}&type={type}") {
+                            val sessions by GatewaySessionRegistry.sessions.collectAsState()
+                            val clientIds by GatewaySessionRegistry.clientIds.collectAsState()
+                            val macs by GatewaySessionRegistry.macs.collectAsState()
+                            val dip = backStackEntry?.arguments?.getString("ip") ?: ""
+                            val s = sessions.firstOrNull { it.ip == dip }
+                            val sshState by s?.ssh?.state?.collectAsState()
+                                ?: androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(null) }
+                            val telnetState by s?.telnet?.state?.collectAsState()
+                                ?: androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(null) }
+                            val connected = sshState == com.atlantz.debugassist.net.ssh.SshState.CONNECTED ||
+                                telnetState == com.atlantz.debugassist.net.telnet.TelnetState.CONNECTED
+                            val connecting = sshState == com.atlantz.debugassist.net.ssh.SshState.CONNECTING ||
+                                telnetState == com.atlantz.debugassist.net.telnet.TelnetState.CONNECTING
+                            val typeLabel = when (s?.type) {
+                                com.atlantz.debugassist.net.scan.GwType.ZIGBEE -> "zigbee中枢网关"
+                                com.atlantz.debugassist.net.scan.GwType.PLC -> "plc中枢网关"
+                                else -> "设备"
+                            }
+                            val cid = clientIds[dip] ?: macs[dip] ?: ""
+                            val macText = if (cid.contains(":")) cid
+                                else cid.chunked(2).joinToString(":").uppercase()
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    typeLabel,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text(
+                                        "${
+                                            when {
+                                                connected -> "已连接"
+                                                connecting -> "连接中"
+                                                else -> "未连接"
+                                            }
+                                        } · $dip",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = when {
+                                            connected -> MaterialTheme.colorScheme.primary
+                                            connecting -> MaterialTheme.colorScheme.tertiary
+                                            else -> MaterialTheme.colorScheme.outline
+                                        },
+                                    )
+                                    if (macText.isNotBlank()) {
+                                        Text(
+                                            "MAC $macText",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontFamily = FontFamily.Monospace,
+                                            color = MaterialTheme.colorScheme.outline,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    },
                     navigationIcon = {
                         IconButton(onClick = { scope.launch { drawerState.open() } }) {
                             Icon(Icons.Filled.Menu, contentDescription = "菜单")
