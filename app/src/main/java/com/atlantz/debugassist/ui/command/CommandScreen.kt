@@ -227,6 +227,33 @@ fun CommandScreen() {
     var sceneCond by rememberSaveable { mutableStateOf("and") }
     var sceneEntries by rememberSaveable { mutableStateOf("") }
     var removeId by rememberSaveable { mutableStateOf("") }
+    // 场景删除：从中枢网关拉取场景列表（下拉选择 + 显示名称）
+    var gwScenes by remember { mutableStateOf(listOf<com.atlantz.debugassist.net.gateway.GwScene>()) }
+    var gwSceneName by rememberSaveable { mutableStateOf("") }
+    var gwSceneLoading by rememberSaveable { mutableStateOf(false) }
+    var gwSceneHint by rememberSaveable { mutableStateOf("") }
+
+    fun loadGatewayScenes() {
+        val hubIp = registry.sessions.value
+            .firstOrNull { it.type == GwType.ZIGBEE }?.ip
+        if (hubIp == null) {
+            gwSceneHint = "未连接 zigbee 中枢网关，先在扫描页连接"; return
+        }
+        scope.launch {
+            gwSceneLoading = true; gwSceneHint = "加载场景列表..."
+            try {
+                val list = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    com.atlantz.debugassist.net.gateway.GatewayApiClient(hubIp, 8080).fetchScenes()
+                }
+                gwScenes = list
+                gwSceneHint = "共 ${list.size} 个场景"
+            } catch (e: Exception) {
+                gwSceneHint = "加载失败: ${e.message}"
+            } finally {
+                gwSceneLoading = false
+            }
+        }
+    }
     var joinSeconds by rememberSaveable { mutableStateOf("60") }
     // 选网关类型时，自动从已连接网关里匹配 MAC（可直接改）
     val matchedMac = remember(gwIdx, clientIds, models) {
@@ -235,6 +262,10 @@ fun CommandScreen() {
     }
     LaunchedEffect(matchedMac) {
         if (matchedMac.isNotBlank()) gwMac = matchedMac
+    }
+    // 选了场景删除命令 + 直连通道 → 自动加载中枢网关场景列表
+    LaunchedEffect(cmd.key, channel) {
+        if (cmd.key == "scene.remove" && channel == "local" && gwScenes.isEmpty()) loadGatewayScenes()
     }
 
     val isGatewayTarget = devType.isGateway
@@ -665,9 +696,32 @@ fun CommandScreen() {
                     )
                 }
                 if ((cmd.key == "scene.remove" || cmd.key == "double.remove") && gwType != null) {
-                    OutlinedTextField(
+                    if (cmd.key == "scene.remove") {
+                        // 场景删除：场景 ID 从中枢网关拉取（下拉选择，显示名称）
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            SelectField(
+                                label = "场景 ID（从网关获取）",
+                                selected = if (removeId.isBlank()) "请选择场景"
+                                    else "$gwSceneName（…${removeId.takeLast(6)}）",
+                                options = gwScenes.map { "${it.name}（…${it.sceneId.takeLast(6)}）" },
+                                onSelect = { i ->
+                                    val sc = gwScenes.getOrNull(i)
+                                    if (sc != null) {
+                                        removeId = sc.sceneId
+                                        gwSceneName = sc.name
+                                    }
+                                },
+                            )
+                            OutlinedButton(onClick = { loadGatewayScenes() }, enabled = !gwSceneLoading) {
+                                Text(if (gwSceneLoading) "加载中..." else "加载场景")
+                            }
+                        }
+                        if (gwSceneHint.isNotBlank()) {
+                            Text(gwSceneHint, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
+                        }
+                    } else OutlinedTextField(
                         value = removeId, onValueChange = { removeId = it },
-                        label = { Text(if (cmd.key == "scene.remove") "场景 ID" else "双控 ID identify") },
+                        label = { Text("双控 ID identify") },
                         modifier = Modifier.fillMaxWidth(), singleLine = true,
                     )
                 }
