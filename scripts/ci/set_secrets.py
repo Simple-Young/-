@@ -80,7 +80,8 @@ def main(argv=None):
 
     for name, value in zip(SECRETS, values):
         for attempt in range(1, 7):
-            # 每次写入前重新取公钥：public-key 接口有缓存，偶尔返回的不是最新版本的 key（此时 PUT 报 422）
+            # Fetch the public key right before each write: the endpoint is cached and sometimes returns a stale
+            # key, which GitHub rejects with 422
             key = call('GET', '/actions/secrets/public-key')
             box = SealedBox(PublicKey(base64.b64decode(key['key'])))
             try:

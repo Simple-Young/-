@@ -133,11 +133,11 @@ def cmd_verify(a):
     bt = find_build_tools(a.repo, a.build_tools)
     version, code = read_version(a.repo)
     apksigner = run(os.path.join(bt, 'apksigner'), 'verify', '--verbose', '--print-certs', a.apk).stdout
-    # apksigner 的输出随 build-tools 版本而异：34 是「Signer #1 certificate SHA-256 digest:」，更新的版本
-    # 按签名方案分列「V2 Signer: certificate SHA-256 digest:」。各个签名方案都必须是发布证书。
+    # apksigner's output depends on the build-tools version: 34 prints "Signer #1 certificate SHA-256 digest:",
+    # newer ones list every scheme ("V2 Signer: certificate SHA-256 digest:"). Each scheme must be the release cert.
     digests = sorted(set(re.findall(r'certificate SHA-256 digest: ([0-9a-f]+)', apksigner)))
     if not digests or digests != [EXPECTED_CERT_SHA256]:
-        # 把实际签名者打出来：是没签名、调试证书还是别的密钥库，看日志就知道
+        # Show what it was actually signed with: unsigned, debug cert or another keystore is visible in the log
         fail('签名证书不是发布证书（期望 %s，实际 %s）\n%s' % (
             EXPECTED_CERT_SHA256, '、'.join(digests) or '没有找到签名者', apksigner.strip()[-600:]))
     if not re.search(r'Verified using v2 scheme \(APK Signature Scheme v2\): true|V2 Signer: certificate SHA-256 digest', apksigner):
@@ -183,9 +183,11 @@ def commits_since(repo, ref):
 def release_notes(repo, version, code, prev_tag, digest, commit):
     groups, other = {}, []
     for short, subject in commits_since(repo, prev_tag):
-        kind, _, rest = subject.partition(':')
-        if kind.strip().lower() in dict(KINDS):
-            groups.setdefault(kind.strip().lower(), []).append('- `%s` %s' % (short, rest.strip()))
+        # Conventional-commit subject: "fix: …", "feat(ui): …" or "refactor!: …" — the scope is ignored
+        m = re.match(r'\s*([A-Za-z]+)\s*(?:\([^)]*\))?\s*!?\s*:\s*(.*)', subject)
+        kind = m.group(1).lower() if m else ''
+        if kind in dict(KINDS):
+            groups.setdefault(kind, []).append('- `%s` %s' % (short, m.group(2).strip()))
         else:
             other.append('- `%s` %s' % (short, subject))
     today = datetime.date.today().isoformat()
