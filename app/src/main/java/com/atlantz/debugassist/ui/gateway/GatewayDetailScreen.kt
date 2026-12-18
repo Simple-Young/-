@@ -24,6 +24,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -31,6 +32,7 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -426,6 +428,7 @@ private fun LogTab(vm: GatewayDetailViewModel) {
 
 // ---------------- 网关概览（原生 HTTP API，替代 WebView） ----------------
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun WebTab(vm: GatewayDetailViewModel) {
     val overview by vm.overview.collectAsState()
@@ -456,173 +459,170 @@ private fun WebTab(vm: GatewayDetailViewModel) {
         )
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+    // 下拉刷新：force=true 真正重新拉取（否则命中缓存，IPK 更新后版本号不变）
+    PullToRefreshBox(
+        isRefreshing = loading,
+        onRefresh = { vm.fetchOverview(force = true) },
+        modifier = Modifier.fillMaxSize(),
     ) {
-        // 8080 HTTP 配网确认弹窗（最新状态显示在配网按钮下方卡片里）
-        if (showPairingDialog) {
-            androidx.compose.material3.AlertDialog(
-                onDismissRequest = { showPairingDialog = false },
-                title = { Text("8080 HTTP 配网") },
-                text = {
-                    Text(
-                        "通过网关 Web API 开启子设备组网窗口（${vm.pairingSeconds.value} 秒）。\n" +
-                            "开启后将子设备进入配对模式即可入网。"
-                    )
-                },
-                confirmButton = {
-                    TextButton(onClick = {
-                        showPairingDialog = false
-                        vm.startPairingHttp()
-                    }) { Text("开启组网") }
-                },
-                dismissButton = {
-                    TextButton(onClick = { showPairingDialog = false }) { Text("取消") }
-                },
-            )
-        }
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
-                    androidx.compose.foundation.layout.FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            // 8080 HTTP 配网确认弹窗（最新状态显示在配网按钮下方卡片里）
+            if (showPairingDialog) {
+                androidx.compose.material3.AlertDialog(
+                    onDismissRequest = { showPairingDialog = false },
+                    title = { Text("8080 HTTP 配网") },
+                    text = {
+                        Text(
+                            "通过网关 Web API 开启子设备组网窗口（${vm.pairingSeconds.value} 秒）。\n" +
+                                "开启后将子设备进入配对模式即可入网。"
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            showPairingDialog = false
+                            vm.startPairingHttp()
+                        }) { Text("开启组网") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showPairingDialog = false }) { Text("取消") }
+                    },
+                )
+            }
             Text(
                 "http://${vm.ip}:${vm.httpPort()}",
                 style = MaterialTheme.typography.labelMedium,
                 fontFamily = FontFamily.Monospace,
             )
-            // force=true：真正重新拉取（否则命中缓存，IPK 更新后版本号不变）
-            OutlinedButton(onClick = { vm.fetchOverview(force = true) }, enabled = !loading) {
-                Text(if (loading) "加载中..." else "刷新")
+
+            error?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             }
-        }
 
-        error?.let {
-            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-        }
-
-        overview?.let { o ->
-            // 基本信息卡
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                        Text("网关信息", style = MaterialTheme.typography.titleSmall)
-                        Text(
-                            if (o.state == 2) "在线" else "state:${o.state}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = if (o.state == 2) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
-                        )
-                    }
-                    InfoLine("型号", o.productKey)
-                    InfoLine("MAC", o.mac)
-                    InfoLine("固件版本", o.version)
-                    InfoLine("设备总数", "${o.deviceTotal}（在线 ${o.devices.count { it.online }}）")
-                    if (gatewayMacZ.isNotBlank()) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = {
-                                // MQTT 层 model 用注册表登记值（rg002），productKey 可能是 R101Gateway 不能用于 topic
-                                val mqttModel = models[vm.ip] ?: "zhiju.gateway.rg002"
-                                otaTarget = OtaTarget(
-                                    targetMac = gatewayMacZ,
-                                    targetModel = mqttModel,
-                                    parentMac = "",
-                                    gatewayMac = gatewayMacZ,
-                                    gatewayModel = mqttModel,
-                                    vendor = "rexense",
-                                    zigbeeProto = true,
-                                    defaultVersion = versions[vm.ip] ?: o.version,
-                                    defaultType = "app",
-                                )
-                            }) { Text("网关固件升级") }
-                            OutlinedButton(onClick = { showPairingDialog = true }) {
-                                Text("8080 HTTP 配网")
-                            }
-                        }
-                        // 最新配网状态（弹窗确认后这里显示结果）
-                        vm.pairingLogs.collectAsState().value.lastOrNull()?.let {
+            overview?.let { o ->
+                // 基本信息卡
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                            Text("网关信息", style = MaterialTheme.typography.titleSmall)
                             Text(
-                                "[${it.time}] ${it.message}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.outline,
+                                if (o.state == 2) "在线" else "state:${o.state}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (o.state == 2) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
                             )
                         }
-                    }
-                }
-            }
-
-            // Zigbee 网络信息卡
-            if (o.network.isNotEmpty()) {
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("Zigbee 网络", style = MaterialTheme.typography.titleSmall)
-                        o.network.forEach { (k, v) -> InfoLine(k, v) }
-                    }
-                }
-            }
-
-            // 组件版本卡
-            if (o.components.isNotEmpty()) {
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("组件版本", style = MaterialTheme.typography.titleSmall)
-                        o.components.forEach { c ->
-                            InfoLine(c.name, c.version)
-                        }
-                    }
-                }
-            }
-
-            // 插件卡
-            if (o.plugins.isNotEmpty()) {
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("插件", style = MaterialTheme.typography.titleSmall)
-                        o.plugins.forEach { p ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Text("${p.name} ${p.version}", style = MaterialTheme.typography.bodySmall)
+                        InfoLine("型号", o.productKey)
+                        InfoLine("MAC", o.mac)
+                        InfoLine("固件版本", o.version)
+                        InfoLine("设备总数", "${o.deviceTotal}（在线 ${o.devices.count { it.online }}）")
+                        if (gatewayMacZ.isNotBlank()) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(onClick = {
+                                    // MQTT 层 model 用注册表登记值（rg002），productKey 可能是 R101Gateway 不能用于 topic
+                                    val mqttModel = models[vm.ip] ?: "zhiju.gateway.rg002"
+                                    otaTarget = OtaTarget(
+                                        targetMac = gatewayMacZ,
+                                        targetModel = mqttModel,
+                                        parentMac = "",
+                                        gatewayMac = gatewayMacZ,
+                                        gatewayModel = mqttModel,
+                                        vendor = "rexense",
+                                        zigbeeProto = true,
+                                        defaultVersion = versions[vm.ip] ?: o.version,
+                                        defaultType = "app",
+                                    )
+                                }) { Text("网关固件升级") }
+                                OutlinedButton(onClick = { showPairingDialog = true }) {
+                                    Text("8080 HTTP 配网")
+                                }
+                            }
+                            // 最新配网状态（弹窗确认后这里显示结果）
+                            vm.pairingLogs.collectAsState().value.lastOrNull()?.let {
                                 Text(
-                                    if (p.state == 1) "运行中" else "state:${p.state}",
+                                    "[${it.time}] ${it.message}",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (p.state == 1) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                                    color = MaterialTheme.colorScheme.outline,
                                 )
                             }
                         }
-
                     }
                 }
-            }
 
-            // MQTT 连接信息（gateway.db PluginConfInfo）——独立卡片，不依赖插件列表
-            val pluginMqtt by vm.pluginMqttInfo.collectAsState()
-            if (pluginMqtt.isNotEmpty()) {
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("MQTT 连接信息", style = MaterialTheme.typography.titleSmall)
-                        val labels = linkedMapOf(
-                            "p_mqtt_host" to "服务器",
-                            "p_mqtt_port" to "端口",
-                            "p_client_id" to "Client ID",
-                            "p_device_id" to "Device ID",
-                            "p_secure_key" to "Secure Key",
-                            "p_http_url" to "授权 URL",
-                        )
-                        labels.forEach { (key, label) ->
-                            pluginMqtt[key]?.let { v ->
-                                InfoLine(label, v)
+                // Zigbee 网络信息卡
+                if (o.network.isNotEmpty()) {
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("Zigbee 网络", style = MaterialTheme.typography.titleSmall)
+                            o.network.forEach { (k, v) -> InfoLine(k, v) }
+                        }
+                    }
+                }
+
+                // 组件版本卡
+                if (o.components.isNotEmpty()) {
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("组件版本", style = MaterialTheme.typography.titleSmall)
+                            o.components.forEach { c ->
+                                InfoLine(c.name, c.version)
+                            }
+                        }
+                    }
+                }
+
+                // 插件卡
+                if (o.plugins.isNotEmpty()) {
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("插件", style = MaterialTheme.typography.titleSmall)
+                            o.plugins.forEach { p ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text("${p.name} ${p.version}", style = MaterialTheme.typography.bodySmall)
+                                    Text(
+                                        if (p.state == 1) "运行中" else "state:${p.state}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (p.state == 1) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                                    )
+                                }
+                            }
+
+                        }
+                    }
+                }
+
+                // MQTT 连接信息（gateway.db PluginConfInfo）——独立卡片，不依赖插件列表
+                val pluginMqtt by vm.pluginMqttInfo.collectAsState()
+                if (pluginMqtt.isNotEmpty()) {
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("MQTT 连接信息", style = MaterialTheme.typography.titleSmall)
+                            val labels = linkedMapOf(
+                                "p_mqtt_host" to "服务器",
+                                "p_mqtt_port" to "端口",
+                                "p_client_id" to "Client ID",
+                                "p_device_id" to "Device ID",
+                                "p_secure_key" to "Secure Key",
+                                "p_http_url" to "授权 URL",
+                            )
+                            labels.forEach { (key, label) ->
+                                pluginMqtt[key]?.let { v ->
+                                    InfoLine(label, v)
+                                }
                             }
                         }
                     }
                 }
             }
-        }
 
+        }
     }
 }
 
@@ -673,7 +673,7 @@ private fun DeviceListTab(vm: GatewayDetailViewModel) {
     ) {
         val o = overview
         if (o == null) {
-            Text("（网关信息未加载，先到「网关信息」页点刷新）", style = MaterialTheme.typography.labelSmall)
+            Text("（网关信息未加载，先到「网关信息」页下拉刷新）", style = MaterialTheme.typography.labelSmall)
         } else {
             Text(
                 "子设备 (${o.deviceTotal})  在线 ${o.devices.count { it.online }} / 离线 ${o.devices.count { !it.online }}",
@@ -1721,6 +1721,7 @@ private fun DatabaseTab(vm: GatewayDetailViewModel) {
 // ---------------- MQTT 组网 ----------------
 
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PlcInfoTab(vm: GatewayDetailViewModel) {
     val info by vm.plcInfo.collectAsState()
@@ -1755,86 +1756,83 @@ private fun PlcInfoTab(vm: GatewayDetailViewModel) {
         vm.loadPlcGatewayInfo()    // 随后拉取网关信息（内部等待登录完成）
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+    // 下拉刷新：force=true 重新拉取（内部会等待 telnet 登录完成）
+    PullToRefreshBox(
+        isRefreshing = loading,
+        onRefresh = { vm.loadPlcGatewayInfo(force = true) },
+        modifier = Modifier.fillMaxSize(),
     ) {
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
-                    androidx.compose.foundation.layout.FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             Text("网关信息", style = MaterialTheme.typography.titleMedium)
-            OutlinedButton(onClick = { vm.loadPlcGatewayInfo(force = true) }, enabled = !loading) {
-                Text(if (loading) "加载中..." else "刷新")
+            if (loading) {
+                Text(
+                    loadStatus.ifBlank { "加载中..." },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
-        }
-        if (loading) {
-            androidx.compose.material3.LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-            Text(
-                loadStatus.ifBlank { "加载中..." },
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        error?.let {
-            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-        }
-
-        // 固件升级入口不依赖网关信息加载：MAC/model/version 从 UDP 心跳注册表取（连接后几秒就有），
-        // 全部缺失时回退 PLC 默认值，避免等 TFTP 拉完信息才能升级
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("网关固件升级（MQTT 直连）", style = MaterialTheme.typography.titleSmall)
-                OutlinedButton(onClick = {
-                    val mqttModel = models[vm.ip] ?: info?.model ?: "zhiju.gateway.pp2"
-                    otaTarget = OtaTarget(
-                        targetMac = gatewayMacP,
-                        targetModel = mqttModel,
-                        parentMac = "",
-                        gatewayMac = gatewayMacP,
-                        gatewayModel = mqttModel,
-                        vendor = "zhiju",
-                        zigbeeProto = false,
-                        defaultVersion = versions[vm.ip] ?: info?.version ?: "",
-                        defaultType = "app",
-                    )
-                }) { Text("升级网关固件") }
-                if (gatewayMacP.isBlank()) {
-                    Text(
-                        "提示：MAC 未知（心跳未收到），稍等几秒或点「刷新」后再升级。",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.outline,
-                    )
-                }
+            error?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             }
-        }
 
-        info?.let { o ->
+            // 固件升级入口不依赖网关信息加载：MAC/model/version 从 UDP 心跳注册表取（连接后几秒就有），
+            // 全部缺失时回退 PLC 默认值，避免等 TFTP 拉完信息才能升级
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("网关信息", style = MaterialTheme.typography.titleSmall)
-                    InfoLine("型号", o.model)
-                    InfoLine("厂商", o.vendor)
-                    InfoLine("版本号", o.version)
-                    InfoLine("子设备数", "${devices.size}")
+                    Text("网关固件升级（MQTT 直连）", style = MaterialTheme.typography.titleSmall)
+                    OutlinedButton(onClick = {
+                        val mqttModel = models[vm.ip] ?: info?.model ?: "zhiju.gateway.pp2"
+                        otaTarget = OtaTarget(
+                            targetMac = gatewayMacP,
+                            targetModel = mqttModel,
+                            parentMac = "",
+                            gatewayMac = gatewayMacP,
+                            gatewayModel = mqttModel,
+                            vendor = "zhiju",
+                            zigbeeProto = false,
+                            defaultVersion = versions[vm.ip] ?: info?.version ?: "",
+                            defaultType = "app",
+                        )
+                    }) { Text("升级网关固件") }
+                    if (gatewayMacP.isBlank()) {
+                        Text(
+                            "提示：MAC 未知（心跳未收到），稍等几秒或下拉刷新后再升级。",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.outline,
+                        )
+                    }
                 }
             }
 
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("MQTT 连接信息（云端）", style = MaterialTheme.typography.titleSmall)
-                    InfoLine("服务器", o.mqttHost)
-                    InfoLine("端口", o.mqttPort)
-                    InfoLine("用户名", o.mqttUser)
-                    InfoLine("密码", o.mqttPass)
-                    InfoLine("Client ID", o.mqttClientId)
+            info?.let { o ->
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("网关信息", style = MaterialTheme.typography.titleSmall)
+                        InfoLine("型号", o.model)
+                        InfoLine("厂商", o.vendor)
+                        InfoLine("版本号", o.version)
+                        InfoLine("子设备数", "${devices.size}")
+                    }
                 }
-            }
 
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("MQTT 连接信息（云端）", style = MaterialTheme.typography.titleSmall)
+                        InfoLine("服务器", o.mqttHost)
+                        InfoLine("端口", o.mqttPort)
+                        InfoLine("用户名", o.mqttUser)
+                        InfoLine("密码", o.mqttPass)
+                        InfoLine("Client ID", o.mqttClientId)
+                    }
+                }
+
+            }
         }
     }
 }
