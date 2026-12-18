@@ -21,8 +21,8 @@ android {
         applicationId = "com.atlantz.debugassist"
         minSdk = 24
         targetSdk = 34
-        versionCode = 3
-        versionName = "0.2.1"
+        versionCode = 4
+        versionName = "0.2.2"
 
         // 构建时写入 git commit 短哈希（关于页显示 + 检查更新比对）
         val gitHash = try {
