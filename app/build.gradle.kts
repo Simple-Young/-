@@ -1,9 +1,17 @@
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.util.Properties
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
 }
+
+// release 签名：密钥库与口令不进仓库。属性文件（storeFile/storePassword/keyAlias/keyPassword）
+// 的路径取环境变量 DEBUG_ASSIST_SIGNING，未设置时用
+// ~/.config/debug-assist/signing/release-signing.properties；文件不存在则输出未签名包。
+val releaseSigningFile = System.getenv("DEBUG_ASSIST_SIGNING")?.takeIf { it.isNotBlank() }?.let { File(it) }
+    ?: File(System.getProperty("user.home"), ".config/debug-assist/signing/release-signing.properties")
 
 android {
     namespace = "com.atlantz.debugassist"
@@ -13,8 +21,8 @@ android {
         applicationId = "com.atlantz.debugassist"
         minSdk = 24
         targetSdk = 34
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.2.1"
 
         // 构建时写入 git commit 短哈希（关于页显示 + 检查更新比对）
         val gitHash = try {
@@ -28,6 +36,18 @@ android {
         buildConfigField("String", "GIT_HASH", "\"$gitHash\"")
     }
 
+    signingConfigs {
+        if (releaseSigningFile.exists()) {
+            create("release") {
+                val props = Properties().apply { releaseSigningFile.inputStream().use { load(it) } }
+                storeFile = File(props.getProperty("storeFile"))
+                storePassword = props.getProperty("storePassword")
+                keyAlias = props.getProperty("keyAlias")
+                keyPassword = props.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
@@ -36,6 +56,7 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+            signingConfig = signingConfigs.findByName("release")
         }
     }
 

@@ -41,7 +41,14 @@ class DebugAssistApp : Application() {
                 val http = com.atlantz.debugassist.net.http.FileServerHttpd(root, httpPort)
                 runCatching { http.start(5000) }.onSuccess { registry.httpServer = http }
             }
-            com.atlantz.debugassist.service.DebugServerService.start(this@DebugAssistApp)
+            // 前台服务只负责常驻通知；系统不允许启动时（如锁屏状态下被拉起，
+            // Android 12+ 抛 ForegroundServiceStartNotAllowedException）不能让 App 崩溃，
+            // TFTP/HTTP 此时已在进程内启动，照常可用
+            runCatching {
+                com.atlantz.debugassist.service.DebugServerService.start(this@DebugAssistApp)
+            }.onFailure {
+                android.util.Log.w(TAG, "前台服务启动被系统拒绝: ${it.message}")
+            }
         }
     }
 
@@ -59,6 +66,7 @@ class DebugAssistApp : Application() {
 
     companion object {
         const val CHANNEL_SERVERS = "servers"
+        private const val TAG = "DebugAssistApp"
 
         @Volatile private var app: DebugAssistApp? = null
 

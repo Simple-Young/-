@@ -26,6 +26,17 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 网络依赖走阿里云镜像（`settings.gradle.kts`），Gradle 发行包走腾讯镜像（`gradle/wrapper/gradle-wrapper.properties`）。
 
+### 发布包（release）
+
+`master` 为发布线，`debug` 分支存放 debug 包。发布包用独立密钥签名，密钥库与口令放在仓库外（`~/.config/debug-assist/signing/`，务必另行备份；换机器时用环境变量 `DEBUG_ASSIST_SIGNING` 指向属性文件），缺少该文件时只会产出未签名包。
+
+```bash
+./gradlew assembleRelease
+# 产物: app/build/outputs/apk/release/app-release.apk（关于页显示的 Commit 即构建时的 HEAD）
+```
+
+release 包与 debug 包签名不同，已装 debug 版的设备需要先卸载再安装。
+
 ## 验证方式（开发机 ↔ 手机同一局域网）
 
 ```bash
