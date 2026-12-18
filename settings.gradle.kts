@@ -1,9 +1,16 @@
+// Aliyun mirrors first: much faster/more stable than google/central in China.
+// GitHub Actions runs overseas, where the official repositories are the faster choice.
+// (pluginManagement {} is evaluated too early to see top-level script properties, hence the duplication)
+val useCnMirror = System.getenv("GITHUB_ACTIONS") != "true"
+
 pluginManagement {
+    val useCnMirror = System.getenv("GITHUB_ACTIONS") != "true"
     repositories {
-        // Aliyun mirrors first: much faster/more stable than google/central here.
-        maven("https://maven.aliyun.com/repository/google")
-        maven("https://maven.aliyun.com/repository/public")
-        maven("https://maven.aliyun.com/repository/gradle-plugin")
+        if (useCnMirror) {
+            maven("https://maven.aliyun.com/repository/google")
+            maven("https://maven.aliyun.com/repository/public")
+            maven("https://maven.aliyun.com/repository/gradle-plugin")
+        }
         google {
             content {
                 includeGroupByRegex("com\\.android.*")
@@ -19,8 +26,10 @@ pluginManagement {
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
-        maven("https://maven.aliyun.com/repository/google")
-        maven("https://maven.aliyun.com/repository/public")
+        if (useCnMirror) {
+            maven("https://maven.aliyun.com/repository/google")
+            maven("https://maven.aliyun.com/repository/public")
+        }
         google()
         mavenCentral()
     }

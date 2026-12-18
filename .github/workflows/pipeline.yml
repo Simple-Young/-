@@ -1,0 +1,209 @@
+name: pipeline
+
+# 推送 → 单元测试 + 构建 → 模拟器冒烟 → （版本号有新标签时）发版
+#
+#   debug 分支：每次推送都测试；versionName 还没有对应 v<版本> 标签时，测试通过后自动发版
+#   master 分支：只在发版时由 debug 快进更新，直接推送时只测试
+#   手动运行：build-only 只构建并校验签名包（Artifact 下载）；release 强制走完整发版
+on:
+  push:
+    branches: [debug, master]
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "build-only：只构建并校验签名包；release：强制发版"
+        type: choice
+        options: [build-only, release]
+        default: build-only
+
+permissions:
+  contents: read
+
+# debug 上不取消进行中的运行：其中可能有一个正在发版
+concurrency:
+  group: pipeline-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/debug' }}
+
+jobs:
+  detect:
+    name: 判断是否发版
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.detect.outputs.version }}
+      tag: ${{ steps.detect.outputs.tag }}
+      release: ${{ steps.detect.outputs.release }}
+      signed: ${{ steps.detect.outputs.signed }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: detect
+        run: python3 scripts/ci/release.py detect
+          --event "${{ github.event_name == 'workflow_dispatch' && 'dispatch' || 'push' }}"
+          --ref "${{ github.ref }}" --mode "${{ inputs.mode || 'build-only' }}"
+
+  build-test:
+    name: 单元测试 + 构建
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platforms;android-35 build-tools;34.0.0
+      - name: JVM 单元测试 + debug 包
+        run: ./gradlew :app:testDebugUnitTest :app:assembleDebug
+      - name: 测试汇总
+        if: always()
+        run: python3 scripts/ci/test_summary.py app/build/test-results/testDebugUnitTest
+      - name: 测试报告
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-reports
+          path: |
+            app/build/test-results/testDebugUnitTest
+            app/build/reports/tests/testDebugUnitTest
+          retention-days: 14
+      - name: debug 包
+        uses: actions/upload-artifact@v4
+        with:
+          name: debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 30
+
+  smoke:
+    name: 模拟器冒烟
+    needs: build-test
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: debug-apk
+          path: .   # single-file artifact: app-debug.apk lands in the workspace root
+      - name: 启用 KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: 启动、切 Tab、锁屏启动
+        uses: reactivecircus/android-emulator-runner@v3
+        with:
+          api-level: 34
+          target: default
+          arch: x86_64
+          profile: pixel_4
+          ram-size: 2048M
+          disable-animations: true
+          script: python3 scripts/ci/smoke.py --apk app-debug.apk --serial emulator-5554
+      - name: 截图与日志
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke
+          path: build/smoke
+          retention-days: 14
+          if-no-files-found: ignore
+
+  release:
+    name: 发版
+    needs: [detect, build-test, smoke]
+    if: needs.detect.outputs.signed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    concurrency:
+      group: release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # 发布说明与提交记录文档需要完整历史
+          fetch-tags: true
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platforms;android-35 build-tools;34.0.0
+
+      - name: 签名材料（Secrets → 仓库外的属性文件，见 app/build.gradle.kts）
+        env:
+          KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for name in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            [ -n "${!name}" ] || { echo "::error::缺少仓库 Secret RELEASE_$name（README「发版」一节有清单）"; exit 1; }
+          done
+          echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.jks"
+          printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
+            "$RUNNER_TEMP/release.jks" "$KEYSTORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" > "$RUNNER_TEMP/release-signing.properties"
+
+      - name: 构建 release 包
+        env:
+          DEBUG_ASSIST_SIGNING: ${{ runner.temp }}/release-signing.properties
+        run: ./gradlew :app:assembleRelease
+
+      - name: 校验签名与版本
+        id: verify
+        run: python3 scripts/ci/release.py verify --apk app/build/outputs/apk/release/app-release.apk
+
+      - name: 整理素材（发布说明、latest.json、英文文件名的手册）
+        env:
+          SHA256: ${{ steps.verify.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          version="${{ needs.detect.outputs.version }}"
+          mkdir -p dist
+          cp app/build/outputs/apk/release/app-release.apk "dist/debug_assist_v$version.apk"
+          cp docs/网关本地升级操作手册.docx dist/gateway_local_upgrade_manual.docx
+          cp docs/网关本地升级操作手册.md dist/gateway_local_upgrade_manual.md
+          previous="$(git tag --list 'v*' --sort=-v:refname | { grep -vx "v$version" || true; } | head -n 1)"
+          python3 scripts/ci/release.py notes --prev-tag "$previous" --sha256 "$SHA256" --out dist/release-notes.md
+          python3 scripts/ci/release.py manifest --commit "$(git rev-parse --short HEAD)" \
+            --apk-url "https://github.com/${{ github.repository }}/releases/download/v$version/debug_assist_v$version.apk" \
+            --sha256 "$SHA256" --notes dist/release-notes.md --out dist/latest.json
+
+      - name: 签名包与清单
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ needs.detect.outputs.version }}
+          path: dist
+          retention-days: 30
+
+      - name: 快进 master、打标签、创建 Release、更新提交记录文档
+        if: needs.detect.outputs.release == 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          version="${{ needs.detect.outputs.version }}"
+          python3 scripts/ci/release.py publish --notes dist/release-notes.md --assets \
+            "dist/debug_assist_v$version.apk" dist/gateway_local_upgrade_manual.docx \
+            dist/gateway_local_upgrade_manual.md dist/latest.json
+
+      - name: 结果
+        if: always()
+        env:
+          MODE: ${{ needs.detect.outputs.release == 'true' && 'release' || 'build-only' }}
+          VERSION: ${{ needs.detect.outputs.version }}
+        run: |
+          {
+            echo "### 发版（$MODE）"
+            echo
+            echo "- 版本：v$VERSION，签名包在 Artifact release-$VERSION"
+            if [ "$MODE" = release ]; then
+              echo "- Release：https://github.com/${{ github.repository }}/releases/tag/v$VERSION"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
