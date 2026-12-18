@@ -685,7 +685,7 @@ private fun DeviceListTab(vm: GatewayDetailViewModel) {
             }
             if (o.devices.isEmpty()) {
                 Text(
-                    "（无子设备，试试点「刷新」或检查网关）",
+                    "（无子设备，试试到「网关信息」页下拉刷新，或检查网关）",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.outline,
                 )

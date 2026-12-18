@@ -235,7 +235,7 @@ class GatewayDetailViewModel(
         }.onFailure {
             // 数据库无表/拉取失败（升级后重建中）：给出可理解的提示
             _deviceMeta.value = emptyMap()
-            _dbMetaStatus.value = "网关数据库暂无 MQTT/设备元数据（升级后重建中），稍后点刷新重试"
+            _dbMetaStatus.value = "网关数据库暂无 MQTT/设备元数据（升级后重建中），稍后下拉刷新重试"
         }
     }
 
@@ -308,7 +308,7 @@ class GatewayDetailViewModel(
     @Volatile private var plcDbSnapshot: File? = null
 
     /** 加载 PLC 网关信息：登录一次，网关侧 TFTP 推送全部文件到手机，本地解包分析。
-     *  已成功加载过则直接复用缓存（本 VM 或全局缓存，仅刷新按钮 force=true 才重新拉取）。 */
+     *  已成功加载过则直接复用缓存（本 VM 或全局缓存，仅下拉刷新 force=true 才重新拉取）。 */
     fun loadPlcGatewayInfo(force: Boolean = false) = loadPlcGatewayInternal(force, allowRetry = true)
 
     private fun loadPlcGatewayInternal(force: Boolean, allowRetry: Boolean) {
