@@ -4,6 +4,7 @@
 Run from the repository root. Subcommands, in pipeline order:
 
   detect     decide whether this run should release, and print the decision
+  check-keystore   confirm the keystore decoded from the Secrets holds the release key
   verify     check a built release APK: signing certificate, package, version
   notes      write the GitHub Release description (commits since the previous tag)
   manifest   write latest.json, read by the in-app update checker
@@ -129,7 +130,11 @@ def cmd_verify(a):
     apksigner = run(os.path.join(bt, 'apksigner'), 'verify', '--verbose', '--print-certs', a.apk).stdout
     cert = re.search(r'Signer #1 certificate SHA-256 digest: ([0-9a-f]+)', apksigner)
     if not cert or cert.group(1) != EXPECTED_CERT_SHA256:
-        fail('签名证书不是发布证书（期望 %s）' % EXPECTED_CERT_SHA256)
+        dn = re.search(r'Signer #1 certificate DN: (.*)', apksigner)
+        # 把实际签名者打出来：是没签名、调试证书还是别的密钥库，看日志就知道
+        fail('签名证书不是发布证书（期望 %s，实际 %s%s）\n%s' % (
+            EXPECTED_CERT_SHA256, cert.group(1) if cert else '没有找到签名者',
+            '，' + dn.group(1) if dn else '', apksigner.strip()[-600:]))
     if 'Verified using v2 scheme (APK Signature Scheme v2): true' not in apksigner:
         fail('安装包没有 v2 签名')
     badging = run(os.path.join(bt, 'aapt'), 'dump', 'badging', a.apk).stdout
@@ -143,6 +148,22 @@ def cmd_verify(a):
     digest = hashlib.sha256(open(a.apk, 'rb').read()).hexdigest()
     print('verified %s: %s %s, versionName %s, versionCode %d' % (a.apk, PACKAGE, digest, version, code))
     emit(sha256=digest)
+
+
+# --------------------------------------------------------------------------
+# check-keystore
+# --------------------------------------------------------------------------
+def cmd_check_keystore(a):
+    """The keystore decoded from the Secrets must hold the release key: fail here, before the build."""
+    if not os.environ.get('KEYSTORE_PASSWORD'):
+        fail('请通过环境变量 KEYSTORE_PASSWORD 提供密钥库口令')
+    listing = run('keytool', '-list', '-v', '-keystore', a.keystore, '-alias', a.alias,
+                  '-storepass:env', 'KEYSTORE_PASSWORD').stdout
+    found = re.search(r'SHA256:\s*([0-9A-F:]+)', listing)
+    digest = found.group(1).replace(':', '').lower() if found else ''
+    if digest != EXPECTED_CERT_SHA256:
+        fail('密钥库 %s（别名 %s）里的不是发布证书：实际 %s，期望 %s' % (a.keystore, a.alias, digest or '没有证书', EXPECTED_CERT_SHA256))
+    print('密钥库 %s 的证书是发布证书（%s）' % (a.keystore, digest))
 
 
 # --------------------------------------------------------------------------
@@ -341,6 +362,10 @@ def main(argv=None):
     d.add_argument('--ref', default='', help='pushed ref, e.g. refs/heads/debug')
     d.add_argument('--mode', default='build-only', choices=['build-only', 'release'], help='manual run mode')
 
+    k = sub.add_parser('check-keystore', parents=[common], help='校验 Secrets 解出的密钥库是发布密钥库')
+    k.add_argument('--keystore', required=True)
+    k.add_argument('--alias', required=True)
+
     v = sub.add_parser('verify', parents=[common], help='校验 release 签名包')
     v.add_argument('--apk', required=True)
     v.add_argument('--build-tools', help='build-tools directory (default: newest under the SDK)')
@@ -364,7 +389,8 @@ def main(argv=None):
     p.add_argument('--allow-dirty', action='store_true')
 
     a = ap.parse_args(argv)
-    {'detect': cmd_detect, 'verify': cmd_verify, 'notes': cmd_notes, 'manifest': cmd_manifest, 'publish': cmd_publish}[a.cmd](a)
+    {'detect': cmd_detect, 'check-keystore': cmd_check_keystore, 'verify': cmd_verify, 'notes': cmd_notes,
+     'manifest': cmd_manifest, 'publish': cmd_publish}[a.cmd](a)
 
 
 if __name__ == '__main__':

@@ -149,6 +149,8 @@ jobs:
           echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.jks"
           printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
             "$RUNNER_TEMP/release.jks" "$KEYSTORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" > "$RUNNER_TEMP/release-signing.properties"
+          # 密钥库必须就是发布密钥库：Secrets 配错时在这里就报错，而不是构建几分钟后才在校验步骤失败
+          python3 scripts/ci/release.py check-keystore --keystore "$RUNNER_TEMP/release.jks" --alias "$KEY_ALIAS"
 
       - name: 构建 release 包
         env:
