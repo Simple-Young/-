@@ -135,4 +135,8 @@ dependencies {
 
     // Logging (must be the only slf4j binding in the dependency tree)
     implementation(libs.slf4j.android)
+
+    // JVM 单元测试：android.jar 里的 org.json 只是桩，需要真实实现
+    testImplementation(libs.junit)
+    testImplementation(libs.org.json)
 }

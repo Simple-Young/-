@@ -48,9 +48,10 @@ class FileServerHttpd(
 
     /** Resolve uri within rootDir; null if it escapes the root. */
     private fun resolveSafely(uri: String): File? {
-        val root = rootDir.canonicalPath
-        val f = File(rootDir, uri.removePrefix("/")).canonicalFile
-        return if (f.path.startsWith(root)) f else null
+        val root = rootDir.canonicalFile
+        val f = File(root, uri.removePrefix("/")).canonicalFile
+        // 按路径段比较：只比较路径前缀字符串的话，同级目录（root 与 root2）会被当成根目录之内
+        return if (f.path == root.path || f.path.startsWith(root.path + File.separator)) f else null
     }
 
     private fun directoryListing(dir: File, uri: String): Response {
