@@ -3,8 +3,8 @@
 | 项目 | 内容 |
 |---|---|
 | 仓库 | debug_assist（现场设备调试助手 Android App，Kotlin） |
-| 提交范围 | `d5c7e03` → `b92e145`，共 **155** 个提交（2026-12-11 → 2026-12-16） |
-| 生成时间 | 2026-12-17 12:32 |
+| 提交范围 | `d5c7e03` → `f427d10`，共 **158** 个提交（2026-12-11 → 2026-12-18） |
+| 生成时间 | 2026-12-18 14:40 |
 | 作者 | AtlanTZ-Debian13、atlantz |
 
 ## 文档说明
@@ -22,6 +22,7 @@
 - 「位置」列的行号为该提交之后文件中的起始行（删除的函数为父提交中的行号）；
 - Compose 函数的「输出」按副作用描述（渲染内容、回调、状态更新、网络 / MQTT / SSH / Telnet 请求）；
 - 「其他变更说明」记录类型（class / object / data class）、属性 / 常量、import 等非函数行以及非 Kotlin 文件的改动。
+- 自第 156 个提交起，「提交更改描述」与「函数概括」由脚本 `tools/commitdoc/` 按规则自动生成（概括取 KDoc 首句，输入 / 输出取自函数签名，数据库操作按函数体内的 SQLite / SQL 调用识别），未经人工或大模型润色。
 
 ## 统计
 
@@ -33,7 +34,8 @@
 | 2026-12-14 | 46 | 101 | 3029 | 3369 | 51 | 74 | 102 |
 | 2026-12-15 | 3 | 9 | 592 | 24 | 18 | 0 | 6 |
 | 2026-12-16 | 13 | 19 | 562 | 175 | 6 | 0 | 25 |
-| **合计** | **155** | **353** | **15806** | **4958** | **420** | **82** | **332** |
+| 2026-12-18 | 3 | 17 | 747 | 9 | 67 | 0 | 5 |
+| **合计** | **158** | **370** | **16553** | **4967** | **487** | **82** | **337** |
 
 ## 目录
 
@@ -209,6 +211,12 @@
   - [153. `d8520a7` feat: 网关详情页头部移入顶栏（与三条杠同行）：左侧类型，右侧状态/IP/MAC](#commit-153)
   - [154. `75eefc7` fix: 详情头部真正移入顶栏——覆盖「已连接网关」Tab 入口，删除详情页残留头部行](#commit-154)
   - [155. `b92e145` fix: 详情顶栏 MAC 显示为 clientId 形式（无冒号大写），去掉 MAC 前缀](#commit-155)
+
+- **七、2026-12-18（3 个提交）**
+
+  - [156. `e8881d2` chore: 发布 v0.2.1——版本升至 0.2.1（versionCode 3），release 包改用独立签名（密钥在仓库外），debug 包移至 debug 分支](#commit-156)
+  - [157. `65ee353` fix: HTTP 文件服务的根目录判断改为按路径段比较——此前同级目录（root 与 root2）会被误判为根目录之内，可被越权读取](#commit-157)
+  - [158. `f427d10` test: 新增 JVM 单元测试 43 例——TFTP 回环收发（RRQ/WRQ/多块/blksize 协商/非法请求）、网关心跳解析、局域网扫描、路由器设备列表、ANSI 剥离、场景明细](#commit-158)
 
 ## 一、2026-12-11（21 个提交）
 
@@ -6909,6 +6917,266 @@ zigbee 中枢网关的详情页此前只能看网关信息、设备列表、日�
 | 函数 | 概括 | 输入 | 输出 | 数据库操作 |
 |---|---|---|---|---|
 | `AppScaffold`（修改） | 应用主脚手架 Composable，顶栏详情头部本次调整第二行网关标识的格式：从 `clientIds`（回退 `macs`）取值后去冒号转大写，以 clientId 形式（如 `4C5A001DEF70`）直接显示、去掉「MAC 」前缀，为空仍不显示该行；左侧类型标签、状态·IP 行及两个入口覆盖逻辑不变 | 无参；读取当前路由与返回栈参数 `ip`（缺失时回退 `GatewaySessionRegistry.currentIp`）、`GatewaySessionRegistry` 的 `sessions`/`clientIds`/`macs` 及匹配会话的 `ssh.state`/`telnet.state` 流 | 无返回；渲染抽屉、顶栏（详情入口下标题区为类型+状态/IP/clientId）及各目的地内容 | — |
+
+## 七、2026-12-18（3 个提交）
+
+<a id="commit-156"></a>
+
+### 156. `e8881d2` chore: 发布 v0.2.1——版本升至 0.2.1（versionCode 3），release 包改用独立签名（密钥在仓库外），debug 包移至 debug 分支
+
+**时间**：2026-12-18 11:58:26 +0800　**作者**：AtlanTZ-Debian13　**变更规模**：4 个文件，+43 / −3 行
+
+#### 156.1 提交更改描述
+
+提交标题：chore: 发布 v0.2.1——版本升至 0.2.1（versionCode 3），release 包改用独立签名（密钥在仓库外），debug 包移至 debug 分支。提交正文：修复：App 启动时系统不允许拉起前台服务（如锁屏状态下被拉起）会导致崩溃， 现改为失败只记日志；TFTP/HTTP 在此之前已在进程内启动，不受影响。
+本次提交变更 4 个文件（+43 / −3 行）：修改函数 1 个（`startBuiltInServers`）；另有类型 / 属性变更 1 处、非函数行改动 0 处、非 Kotlin 文件 3 个。
+
+#### 156.2 更改文件
+
+| 状态 | 文件 | +新增行 | −删除行 |
+|---|---|---|---|
+| 修改 | `README.md` | 11 | 0 |
+| 修改 | `app/build.gradle.kts` | 23 | 2 |
+| 修改 | `DebugAssistApp.kt` | 9 | 1 |
+| 删除 | `docs/调试助手_v0.2.0.apk` | 二进制 | 二进制 |
+
+#### 156.3 更改函数（新增 / 删除 / 修改）
+
+| 变更类型 | 函数 | 位置 |
+|---|---|---|
+| 修改 | `startBuiltInServers` | `DebugAssistApp.kt:28` |
+
+#### 156.4 其他变更说明（类型 / 属性 / 非函数行 / 非 Kotlin 文件）
+
+- 新增属性：`TAG`（`DebugAssistApp.kt`）
+- 非 Kotlin 文件：修改 `README.md`（+11/−0）、修改 `app/build.gradle.kts`（+23/−2）、删除 `docs/调试助手_v0.2.0.apk`（+0/−0）
+
+#### 156.5 函数概括（输入 / 输出 / 数据库操作）
+
+| 函数 | 概括 | 输入 | 输出 | 数据库操作 |
+|---|---|---|---|---|
+| `startBuiltInServers`（修改） | 内置文件服务：TFTP + HTTP 随 App 自动启动（原「文件服务」页已移除）。 | 无参 | 无返回值（`Unit`） | — |
+
+<a id="commit-157"></a>
+
+### 157. `65ee353` fix: HTTP 文件服务的根目录判断改为按路径段比较——此前同级目录（root 与 root2）会被误判为根目录之内，可被越权读取
+
+**时间**：2026-12-18 14:28:07 +0800　**作者**：AtlanTZ-Debian13　**变更规模**：4 个文件，+143 / −3 行
+
+#### 157.1 提交更改描述
+
+提交标题：fix: HTTP 文件服务的根目录判断改为按路径段比较——此前同级目录（root 与 root2）会被误判为根目录之内，可被越权读取。提交正文：同时引入 JVM 单元测试基础设施（junit + org.json 真实实现），并为文件服务补上回环测试：下载、目录列表、越权访问。
+本次提交变更 4 个文件（+143 / −3 行）：新增函数 11 个（`setUp`、`tearDown`、`get`、`rawStatusLine`、`serves a file with a fixed content length`、`serves nested files with a guessed mime type`、`directory listing puts folders first then files case-insensitively`、`missing path is 404`等 11 个），修改函数 1 个（`resolveSafely`）；另有类型 / 属性变更 6 处、非函数行改动 3 处、非 Kotlin 文件 2 个。
+
+#### 157.2 更改文件
+
+| 状态 | 文件 | +新增行 | −删除行 |
+|---|---|---|---|
+| 修改 | `app/build.gradle.kts` | 4 | 0 |
+| 修改 | `net/http/FileServerHttpd.kt` | 4 | 3 |
+| 新增 | `app/src/test/java/com/atlantz/debugassist/net/http/FileServerHttpdTest.kt` | 131 | 0 |
+| 修改 | `gradle/libs.versions.toml` | 4 | 0 |
+
+#### 157.3 更改函数（新增 / 删除 / 修改）
+
+| 变更类型 | 函数 | 位置 |
+|---|---|---|
+| 新增 | `setUp` | `app/src/test/java/com/atlantz/debugassist/net/http/FileServerHttpdTest.kt:28` |
+| 新增 | `tearDown` | `app/src/test/java/com/atlantz/debugassist/net/http/FileServerHttpdTest.kt:36` |
+| 新增 | `get` | `app/src/test/java/com/atlantz/debugassist/net/http/FileServerHttpdTest.kt:43` |
+| 新增 | `rawStatusLine` | `app/src/test/java/com/atlantz/debugassist/net/http/FileServerHttpdTest.kt:54` |
+| 新增 | `serves a file with a fixed content length` | `app/src/test/java/com/atlantz/debugassist/net/http/FileServerHttpdTest.kt:64` |
+| 新增 | `serves nested files with a guessed mime type` | `app/src/test/java/com/atlantz/debugassist/net/http/FileServerHttpdTest.kt:74` |
+| 新增 | `directory listing puts folders first then files case-insensitively` | `app/src/test/java/com/atlantz/debugassist/net/http/FileServerHttpdTest.kt:84` |
+| 新增 | `missing path is 404` | `app/src/test/java/com/atlantz/debugassist/net/http/FileServerHttpdTest.kt:103` |
+| 新增 | `a sibling directory sharing the root prefix is forbidden` | `app/src/test/java/com/atlantz/debugassist/net/http/FileServerHttpdTest.kt:108` |
+| 新增 | `parent directory is forbidden` | `app/src/test/java/com/atlantz/debugassist/net/http/FileServerHttpdTest.kt:116` |
+| 新增 | `percent-encoded dot segments never escape the root` | `app/src/test/java/com/atlantz/debugassist/net/http/FileServerHttpdTest.kt:123` |
+| 修改 | `resolveSafely` | `net/http/FileServerHttpd.kt:50` |
+
+#### 157.4 其他变更说明（类型 / 属性 / 非函数行 / 非 Kotlin 文件）
+
+- 新增类型：`FileServerHttpdTest`（`app/src/test/java/com/atlantz/debugassist/net/http/FileServerHttpdTest.kt`）、`Response`（`app/src/test/java/com/atlantz/debugassist/net/http/FileServerHttpdTest.kt`）
+- 新增属性：`tmp`（`app/src/test/java/com/atlantz/debugassist/net/http/FileServerHttpdTest.kt`）、`root`（`app/src/test/java/com/atlantz/debugassist/net/http/FileServerHttpdTest.kt`）、`server`（`app/src/test/java/com/atlantz/debugassist/net/http/FileServerHttpdTest.kt`）、`port`（`app/src/test/java/com/atlantz/debugassist/net/http/FileServerHttpdTest.kt`）
+- 非函数行改动：`app/src/test/java/com/atlantz/debugassist/net/http/FileServerHttpdTest.kt`（文件级（import/顶层声明等），18 行）；`app/src/test/java/com/atlantz/debugassist/net/http/FileServerHttpdTest.kt`（类 `FileServerHttpdTest`（非函数行），18 行）；`app/src/test/java/com/atlantz/debugassist/net/http/FileServerHttpdTest.kt`（类 `Response`（非函数行），1 行）
+- 非 Kotlin 文件：修改 `app/build.gradle.kts`（+4/−0）、修改 `gradle/libs.versions.toml`（+4/−0）
+
+#### 157.5 函数概括（输入 / 输出 / 数据库操作）
+
+| 函数 | 概括 | 输入 | 输出 | 数据库操作 |
+|---|---|---|---|---|
+| `setUp`（新增） | （源码无 KDoc 说明） | 无参 | 无返回值（`Unit`） | — |
+| `tearDown`（新增） | （源码无 KDoc 说明） | 无参 | 无返回值（`Unit`） | — |
+| `get`（新增） | （源码无 KDoc 说明） | `path`: `String` | 返回 `Response` | — |
+| `rawStatusLine`（新增） | 原样发出请求行：URL 连接会规范化路径里的 `..` 段，测不到越权访问。 | `path`: `String` | 返回 `String` | — |
+| `serves a file with a fixed content length`（新增） | （源码无 KDoc 说明） | 无参 | 无返回值（`Unit`） | — |
+| `serves nested files with a guessed mime type`（新增） | （源码无 KDoc 说明） | 无参 | 无返回值（`Unit`） | — |
+| `directory listing puts folders first then files case-insensitively`（新增） | （源码无 KDoc 说明） | 无参 | 无返回值（`Unit`） | — |
+| `missing path is 404`（新增） | （源码无 KDoc 说明） | 无参 | 无返回值（`Unit`） | — |
+| `a sibling directory sharing the root prefix is forbidden`（新增） | （源码无 KDoc 说明） | 无参 | 无返回值（`Unit`） | — |
+| `parent directory is forbidden`（新增） | （源码无 KDoc 说明） | 无参 | 无返回值（`Unit`） | — |
+| `percent-encoded dot segments never escape the root`（新增） | （源码无 KDoc 说明） | 无参 | 无返回值（`Unit`） | — |
+| `resolveSafely`（修改） | Resolve uri within rootDir; null if it escapes the root. | `uri`: `String` | 返回 `File?` | — |
+
+<a id="commit-158"></a>
+
+### 158. `f427d10` test: 新增 JVM 单元测试 43 例——TFTP 回环收发（RRQ/WRQ/多块/blksize 协商/非法请求）、网关心跳解析、局域网扫描、路由器设备列表、ANSI 剥离、场景明细
+
+**时间**：2026-12-18 14:28:07 +0800　**作者**：AtlanTZ-Debian13　**变更规模**：9 个文件，+561 / −3 行
+
+#### 158.1 提交更改描述
+
+提交标题：test: 新增 JVM 单元测试 43 例——TFTP 回环收发（RRQ/WRQ/多块/blksize 协商/非法请求）、网关心跳解析、局域网扫描、路由器设备列表、ANSI 剥离、场景明细。提交正文：为便于测试，GatewayDiscovery.handlePacket 与 GatewayApiClient 的 buildSceneDetail/fmtParams 由 private 改为 internal（无行为变化）。
+本次提交变更 9 个文件（+561 / −3 行）：新增函数 56 个（`fmt params renders every key and value`、`scene detail lists trigger condition and action sections`、`empty sections are omitted`、`scene without any detail is blank`、`array entries that are not objects are skipped`、`device type by mac prefix`、`device list is parsed with every ip and the connection type`、`entries without a mac are dropped`等 56 个），修改函数 3 个（`fmtParams`、`buildSceneDetail`、`handlePacket`）；另有类型 / 属性变更 18 处、非函数行改动 14 处、非 Kotlin 文件 0 个。
+
+#### 158.2 更改文件
+
+| 状态 | 文件 | +新增行 | −删除行 |
+|---|---|---|---|
+| 修改 | `net/gateway/GatewayApiClient.kt` | 2 | 2 |
+| 修改 | `net/scan/GatewayDiscovery.kt` | 1 | 1 |
+| 新增 | `app/src/test/java/com/atlantz/debugassist/net/gateway/GatewayApiClientTest.kt` | 53 | 0 |
+| 新增 | `app/src/test/java/com/atlantz/debugassist/net/router/MiWifiClientTest.kt` | 49 | 0 |
+| 新增 | `app/src/test/java/com/atlantz/debugassist/net/scan/GatewayDiscoveryTest.kt` | 97 | 0 |
+| 新增 | `app/src/test/java/com/atlantz/debugassist/net/scan/LanScannerTest.kt` | 63 | 0 |
+| 新增 | `app/src/test/java/com/atlantz/debugassist/net/tftp/SimpleTftpServerTest.kt` | 231 | 0 |
+| 新增 | `app/src/test/java/com/atlantz/debugassist/util/AnsiStripperTest.kt` | 41 | 0 |
+| 新增 | `app/src/test/java/com/atlantz/debugassist/util/NetUtilTest.kt` | 24 | 0 |
+
+#### 158.3 更改函数（新增 / 删除 / 修改）
+
+| 变更类型 | 函数 | 位置 |
+|---|---|---|
+| 新增 | `fmt params renders every key and value` | `app/src/test/java/com/atlantz/debugassist/net/gateway/GatewayApiClientTest.kt:10` |
+| 新增 | `scene detail lists trigger condition and action sections` | `app/src/test/java/com/atlantz/debugassist/net/gateway/GatewayApiClientTest.kt:17` |
+| 新增 | `empty sections are omitted` | `app/src/test/java/com/atlantz/debugassist/net/gateway/GatewayApiClientTest.kt:35` |
+| 新增 | `scene without any detail is blank` | `app/src/test/java/com/atlantz/debugassist/net/gateway/GatewayApiClientTest.kt:41` |
+| 新增 | `array entries that are not objects are skipped` | `app/src/test/java/com/atlantz/debugassist/net/gateway/GatewayApiClientTest.kt:47` |
+| 新增 | `device type by mac prefix` | `app/src/test/java/com/atlantz/debugassist/net/router/MiWifiClientTest.kt:9` |
+| 新增 | `device list is parsed with every ip and the connection type` | `app/src/test/java/com/atlantz/debugassist/net/router/MiWifiClientTest.kt:18` |
+| 新增 | `entries without a mac are dropped` | `app/src/test/java/com/atlantz/debugassist/net/router/MiWifiClientTest.kt:38` |
+| 新增 | `malformed or empty response yields no devices` | `app/src/test/java/com/atlantz/debugassist/net/router/MiWifiClientTest.kt:44` |
+| 新增 | `zigbee gateway is ssh plus mqtt` | `app/src/test/java/com/atlantz/debugassist/net/scan/GatewayDiscoveryTest.kt:9` |
+| 新增 | `plc gateway is telnet plus mqtt` | `app/src/test/java/com/atlantz/debugassist/net/scan/GatewayDiscoveryTest.kt:15` |
+| 新增 | `anything else is generic` | `app/src/test/java/com/atlantz/debugassist/net/scan/GatewayDiscoveryTest.kt:20` |
+| 新增 | `heartbeat packet fills in gateway info` | `app/src/test/java/com/atlantz/debugassist/net/scan/GatewayDiscoveryTest.kt:34` |
+| 新增 | `missing address and ports fall back to the sender` | `app/src/test/java/com/atlantz/debugassist/net/scan/GatewayDiscoveryTest.kt:48` |
+| 新增 | `non heartbeat and non broadcast packets are ignored` | `app/src/test/java/com/atlantz/debugassist/net/scan/GatewayDiscoveryTest.kt:62` |
+| 新增 | `every broadcast item of a packet is registered` | `app/src/test/java/com/atlantz/debugassist/net/scan/GatewayDiscoveryTest.kt:70` |
+| 新增 | `malformed packet does not throw` | `app/src/test/java/com/atlantz/debugassist/net/scan/GatewayDiscoveryTest.kt:81` |
+| 新增 | `raw packets are trimmed and capped` | `app/src/test/java/com/atlantz/debugassist/net/scan/GatewayDiscoveryTest.kt:89` |
+| 新增 | `device` | `app/src/test/java/com/atlantz/debugassist/net/scan/LanScannerTest.kt:12` |
+| 新增 | `subnet hosts skip self, network and broadcast addresses` | `app/src/test/java/com/atlantz/debugassist/net/scan/LanScannerTest.kt:19` |
+| 新增 | `malformed ip yields no hosts` | `app/src/test/java/com/atlantz/debugassist/net/scan/LanScannerTest.kt:30` |
+| 新增 | `device type follows the port fingerprint` | `app/src/test/java/com/atlantz/debugassist/net/scan/LanScannerTest.kt:36` |
+| 新增 | `label is the first port label or the ip` | `app/src/test/java/com/atlantz/debugassist/net/scan/LanScannerTest.kt:47` |
+| 新增 | `scan page shows routers, gateways and known mac prefixes only` | `app/src/test/java/com/atlantz/debugassist/net/scan/LanScannerTest.kt:53` |
+| 新增 | `setUp` | `app/src/test/java/com/atlantz/debugassist/net/tftp/SimpleTftpServerTest.kt:28` |
+| 新增 | `tearDown` | `app/src/test/java/com/atlantz/debugassist/net/tftp/SimpleTftpServerTest.kt:37` |
+| 新增 | `request` | `app/src/test/java/com/atlantz/debugassist/net/tftp/SimpleTftpServerTest.kt:50` |
+| 新增 | `data` | `app/src/test/java/com/atlantz/debugassist/net/tftp/SimpleTftpServerTest.kt:62` |
+| 新增 | `ack` | `app/src/test/java/com/atlantz/debugassist/net/tftp/SimpleTftpServerTest.kt:65` |
+| 新增 | `sendToServer` | `app/src/test/java/com/atlantz/debugassist/net/tftp/SimpleTftpServerTest.kt:68` |
+| 新增 | `reply` | `app/src/test/java/com/atlantz/debugassist/net/tftp/SimpleTftpServerTest.kt:73` |
+| 新增 | `receive` | `app/src/test/java/com/atlantz/debugassist/net/tftp/SimpleTftpServerTest.kt:77` |
+| 新增 | `op` | `app/src/test/java/com/atlantz/debugassist/net/tftp/SimpleTftpServerTest.kt:84` |
+| 新增 | `block` | `app/src/test/java/com/atlantz/debugassist/net/tftp/SimpleTftpServerTest.kt:87` |
+| 新增 | `body` | `app/src/test/java/com/atlantz/debugassist/net/tftp/SimpleTftpServerTest.kt:90` |
+| 新增 | `assertError` | `app/src/test/java/com/atlantz/debugassist/net/tftp/SimpleTftpServerTest.kt:92` |
+| 新增 | `rrq serves a small file as one data block` | `app/src/test/java/com/atlantz/debugassist/net/tftp/SimpleTftpServerTest.kt:97` |
+| 新增 | `rrq serves an empty file as a zero-length data block` | `app/src/test/java/com/atlantz/debugassist/net/tftp/SimpleTftpServerTest.kt:108` |
+| 新增 | `rrq streams a multi-block file byte for byte` | `app/src/test/java/com/atlantz/debugassist/net/tftp/SimpleTftpServerTest.kt:118` |
+| 新增 | `rrq retransmits the block while the ack is missing` | `app/src/test/java/com/atlantz/debugassist/net/tftp/SimpleTftpServerTest.kt:140` |
+| 新增 | `wrq receives a file and acks every block` | `app/src/test/java/com/atlantz/debugassist/net/tftp/SimpleTftpServerTest.kt:152` |
+| 新增 | `wrq negotiates blksize with an oack` | `app/src/test/java/com/atlantz/debugassist/net/tftp/SimpleTftpServerTest.kt:167` |
+| 新增 | `out-of-range blksize is ignored` | `app/src/test/java/com/atlantz/debugassist/net/tftp/SimpleTftpServerTest.kt:182` |
+| 新增 | `rrq for a missing file is file-not-found` | `app/src/test/java/com/atlantz/debugassist/net/tftp/SimpleTftpServerTest.kt:190` |
+| 新增 | `dot-dot and dotfile names are access violations` | `app/src/test/java/com/atlantz/debugassist/net/tftp/SimpleTftpServerTest.kt:196` |
+| 新增 | `a path pointing outside the root is resolved inside the root` | `app/src/test/java/com/atlantz/debugassist/net/tftp/SimpleTftpServerTest.kt:204` |
+| 新增 | `only octet and netascii modes are accepted` | `app/src/test/java/com/atlantz/debugassist/net/tftp/SimpleTftpServerTest.kt:213` |
+| 新增 | `unexpected opcode on the listener gets an illegal-operation error` | `app/src/test/java/com/atlantz/debugassist/net/tftp/SimpleTftpServerTest.kt:224` |
+| 新增 | `strips csi color and cursor sequences` | `app/src/test/java/com/atlantz/debugassist/util/AnsiStripperTest.kt:8` |
+| 新增 | `strips osc terminated by bel and by escape backslash` | `app/src/test/java/com/atlantz/debugassist/util/AnsiStripperTest.kt:14` |
+| 新增 | `strips charset selection and a lone escape` | `app/src/test/java/com/atlantz/debugassist/util/AnsiStripperTest.kt:20` |
+| 新增 | `keeps ordinary brackets and text untouched` | `app/src/test/java/com/atlantz/debugassist/util/AnsiStripperTest.kt:26` |
+| 新增 | `normalizes crlf and lone cr` | `app/src/test/java/com/atlantz/debugassist/util/AnsiStripperTest.kt:31` |
+| 新增 | `handles a realistic device prompt` | `app/src/test/java/com/atlantz/debugassist/util/AnsiStripperTest.kt:36` |
+| 新增 | `port must be in 1 to 65535` | `app/src/test/java/com/atlantz/debugassist/util/NetUtilTest.kt:9` |
+| 新增 | `local addresses never include loopback` | `app/src/test/java/com/atlantz/debugassist/util/NetUtilTest.kt:19` |
+| 修改 | `fmtParams` | `net/gateway/GatewayApiClient.kt:52` |
+| 修改 | `buildSceneDetail` | `net/gateway/GatewayApiClient.kt:58` |
+| 修改 | `handlePacket` | `net/scan/GatewayDiscovery.kt:92` |
+
+#### 158.4 其他变更说明（类型 / 属性 / 非函数行 / 非 Kotlin 文件）
+
+- 新增类型：`GatewayApiClientTest`（`app/src/test/java/com/atlantz/debugassist/net/gateway/GatewayApiClientTest.kt`）、`MiWifiClientTest`（`app/src/test/java/com/atlantz/debugassist/net/router/MiWifiClientTest.kt`）、`GatewayDiscoveryTest`（`app/src/test/java/com/atlantz/debugassist/net/scan/GatewayDiscoveryTest.kt`）、`LanScannerTest`（`app/src/test/java/com/atlantz/debugassist/net/scan/LanScannerTest.kt`）、`SimpleTftpServerTest`（`app/src/test/java/com/atlantz/debugassist/net/tftp/SimpleTftpServerTest.kt`）、`AnsiStripperTest`（`app/src/test/java/com/atlantz/debugassist/util/AnsiStripperTest.kt`）、`NetUtilTest`（`app/src/test/java/com/atlantz/debugassist/util/NetUtilTest.kt`）
+- 新增属性：`heartbeat`（`app/src/test/java/com/atlantz/debugassist/net/scan/GatewayDiscoveryTest.kt`）、`scanner`（`app/src/test/java/com/atlantz/debugassist/net/scan/LanScannerTest.kt`）、`tmp`（`app/src/test/java/com/atlantz/debugassist/net/tftp/SimpleTftpServerTest.kt`）、`root`（`app/src/test/java/com/atlantz/debugassist/net/tftp/SimpleTftpServerTest.kt`）、`server`（`app/src/test/java/com/atlantz/debugassist/net/tftp/SimpleTftpServerTest.kt`）、`client`（`app/src/test/java/com/atlantz/debugassist/net/tftp/SimpleTftpServerTest.kt`）、`loopback`（`app/src/test/java/com/atlantz/debugassist/net/tftp/SimpleTftpServerTest.kt`）、`OP_RRQ`（`app/src/test/java/com/atlantz/debugassist/net/tftp/SimpleTftpServerTest.kt`）、`OP_WRQ`（`app/src/test/java/com/atlantz/debugassist/net/tftp/SimpleTftpServerTest.kt`）、`OP_DATA`（`app/src/test/java/com/atlantz/debugassist/net/tftp/SimpleTftpServerTest.kt`）、`OP_ACK`（`app/src/test/java/com/atlantz/debugassist/net/tftp/SimpleTftpServerTest.kt`）
+- 非函数行改动：`app/src/test/java/com/atlantz/debugassist/net/gateway/GatewayApiClientTest.kt`（文件级（import/顶层声明等），7 行）；`app/src/test/java/com/atlantz/debugassist/net/gateway/GatewayApiClientTest.kt`（类 `GatewayApiClientTest`（非函数行），7 行）；`app/src/test/java/com/atlantz/debugassist/net/router/MiWifiClientTest.kt`（文件级（import/顶层声明等），6 行）；`app/src/test/java/com/atlantz/debugassist/net/router/MiWifiClientTest.kt`（类 `MiWifiClientTest`（非函数行），6 行）；`app/src/test/java/com/atlantz/debugassist/net/scan/GatewayDiscoveryTest.kt`（文件级（import/顶层声明等），6 行）；`app/src/test/java/com/atlantz/debugassist/net/scan/GatewayDiscoveryTest.kt`（类 `GatewayDiscoveryTest`（非函数行），13 行）；`app/src/test/java/com/atlantz/debugassist/net/scan/LanScannerTest.kt`（文件级（import/顶层声明等），7 行）；`app/src/test/java/com/atlantz/debugassist/net/scan/LanScannerTest.kt`（类 `LanScannerTest`（非函数行），9 行）；`app/src/test/java/com/atlantz/debugassist/net/tftp/SimpleTftpServerTest.kt`（文件级（import/顶层声明等），17 行）；`app/src/test/java/com/atlantz/debugassist/net/tftp/SimpleTftpServerTest.kt`（类 `SimpleTftpServerTest`（非函数行），33 行）；`app/src/test/java/com/atlantz/debugassist/util/AnsiStripperTest.kt`（文件级（import/顶层声明等），5 行）；`app/src/test/java/com/atlantz/debugassist/util/AnsiStripperTest.kt`（类 `AnsiStripperTest`（非函数行），8 行）；`app/src/test/java/com/atlantz/debugassist/util/NetUtilTest.kt`（文件级（import/顶层声明等），6 行）；`app/src/test/java/com/atlantz/debugassist/util/NetUtilTest.kt`（类 `NetUtilTest`（非函数行），4 行）
+
+#### 158.5 函数概括（输入 / 输出 / 数据库操作）
+
+| 函数 | 概括 | 输入 | 输出 | 数据库操作 |
+|---|---|---|---|---|
+| `fmt params renders every key and value`（新增） | （源码无 KDoc 说明） | 无参 | 无返回值（`Unit`） | — |
+| `scene detail lists trigger condition and action sections`（新增） | （源码无 KDoc 说明） | 无参 | 无返回值（`Unit`） | — |
+| `empty sections are omitted`（新增） | （源码无 KDoc 说明） | 无参 | 无返回值（`Unit`） | — |
+| `scene without any detail is blank`（新增） | （源码无 KDoc 说明） | 无参 | 无返回值（`Unit`） | — |
+| `array entries that are not objects are skipped`（新增） | （源码无 KDoc 说明） | 无参 | 无返回值（`Unit`） | — |
+| `device type by mac prefix`（新增） | （源码无 KDoc 说明） | 无参 | 无返回值（`Unit`） | — |
+| `device list is parsed with every ip and the connection type`（新增） | （源码无 KDoc 说明） | 无参 | 无返回值（`Unit`） | — |
+| `entries without a mac are dropped`（新增） | （源码无 KDoc 说明） | 无参 | 无返回值（`Unit`） | — |
+| `malformed or empty response yields no devices`（新增） | （源码无 KDoc 说明） | 无参 | 无返回值（`Unit`） | — |
+| `zigbee gateway is ssh plus mqtt`（新增） | （源码无 KDoc 说明） | 无参 | 无返回值（`Unit`） | — |
+| `plc gateway is telnet plus mqtt`（新增） | （源码无 KDoc 说明） | 无参 | 无返回值（`Unit`） | — |
+| `anything else is generic`（新增） | （源码无 KDoc 说明） | 无参 | 无返回值（`Unit`） | — |
+| `heartbeat packet fills in gateway info`（新增） | （源码无 KDoc 说明） | 无参 | 无返回值（`Unit`） | — |
+| `missing address and ports fall back to the sender`（新增） | （源码无 KDoc 说明） | 无参 | 无返回值（`Unit`） | — |
+| `non heartbeat and non broadcast packets are ignored`（新增） | （源码无 KDoc 说明） | 无参 | 无返回值（`Unit`） | — |
+| `every broadcast item of a packet is registered`（新增） | （源码无 KDoc 说明） | 无参 | 无返回值（`Unit`） | — |
+| `malformed packet does not throw`（新增） | （源码无 KDoc 说明） | 无参 | 无返回值（`Unit`） | — |
+| `raw packets are trimmed and capped`（新增） | （源码无 KDoc 说明） | 无参 | 无返回值（`Unit`） | — |
+| `device`（新增） | （源码无 KDoc 说明） | `vararg ports`: `Int`，`mac`: `String?`（默认 `null`），`router`: `Boolean`（默认 `false`） | 无返回值（`Unit`） | — |
+| `subnet hosts skip self, network and broadcast addresses`（新增） | （源码无 KDoc 说明） | 无参 | 无返回值（`Unit`） | — |
+| `malformed ip yields no hosts`（新增） | （源码无 KDoc 说明） | 无参 | 无返回值（`Unit`） | — |
+| `device type follows the port fingerprint`（新增） | （源码无 KDoc 说明） | 无参 | 无返回值（`Unit`） | — |
+| `label is the first port label or the ip`（新增） | （源码无 KDoc 说明） | 无参 | 无返回值（`Unit`） | — |
+| `scan page shows routers, gateways and known mac prefixes only`（新增） | （源码无 KDoc 说明） | 无参 | 无返回值（`Unit`） | — |
+| `setUp`（新增） | （源码无 KDoc 说明） | 无参 | 无返回值（`Unit`） | — |
+| `tearDown`（新增） | （源码无 KDoc 说明） | 无参 | 无返回值（`Unit`） | — |
+| `request`（新增） | （源码无 KDoc 说明） | `op`: `Int`，`name`: `String`，`mode`: `String`（默认 `"octet"`），`vararg options`: `Pair<String, String>` | 返回 `ByteArray` | — |
+| `data`（新增） | （源码无 KDoc 说明） | `block`: `Int`，`payload`: `ByteArray` | 返回 `ByteArray` | — |
+| `ack`（新增） | （源码无 KDoc 说明） | `block`: `Int` | 返回 `ByteArray` | — |
+| `sendToServer`（新增） | （源码无 KDoc 说明） | `pkt`: `ByteArray` | 无返回值（`Unit`） | — |
+| `reply`（新增） | 发到服务器刚才应答用的地址（传输用的临时端口）。 | `to`: `DatagramPacket`，`pkt`: `ByteArray` | 无返回值（`Unit`） | — |
+| `receive`（新增） | （源码无 KDoc 说明） | 无参 | 返回 `DatagramPacket` | — |
+| `op`（新增） | （源码无 KDoc 说明） | `pkt`: `DatagramPacket` | 返回 `Int` | — |
+| `block`（新增） | （源码无 KDoc 说明） | `pkt`: `DatagramPacket` | 返回 `Int` | — |
+| `body`（新增） | （源码无 KDoc 说明） | `pkt`: `DatagramPacket` | 返回 `ByteArray` | — |
+| `assertError`（新增） | （源码无 KDoc 说明） | `pkt`: `DatagramPacket`，`code`: `Int` | 无返回值（`Unit`） | — |
+| `rrq serves a small file as one data block`（新增） | （源码无 KDoc 说明） | 无参 | 无返回值（`Unit`） | — |
+| `rrq serves an empty file as a zero-length data block`（新增） | （源码无 KDoc 说明） | 无参 | 无返回值（`Unit`） | — |
+| `rrq streams a multi-block file byte for byte`（新增） | （源码无 KDoc 说明） | 无参 | 无返回值（`Unit`） | — |
+| `rrq retransmits the block while the ack is missing`（新增） | （源码无 KDoc 说明） | 无参 | 无返回值（`Unit`） | — |
+| `wrq receives a file and acks every block`（新增） | （源码无 KDoc 说明） | 无参 | 无返回值（`Unit`） | — |
+| `wrq negotiates blksize with an oack`（新增） | （源码无 KDoc 说明） | 无参 | 无返回值（`Unit`） | — |
+| `out-of-range blksize is ignored`（新增） | （源码无 KDoc 说明） | 无参 | 无返回值（`Unit`） | — |
+| `rrq for a missing file is file-not-found`（新增） | （源码无 KDoc 说明） | 无参 | 无返回值（`Unit`） | — |
+| `dot-dot and dotfile names are access violations`（新增） | （源码无 KDoc 说明） | 无参 | 无返回值（`Unit`） | — |
+| `a path pointing outside the root is resolved inside the root`（新增） | （源码无 KDoc 说明） | 无参 | 无返回值（`Unit`） | — |
+| `only octet and netascii modes are accepted`（新增） | （源码无 KDoc 说明） | 无参 | 无返回值（`Unit`） | — |
+| `unexpected opcode on the listener gets an illegal-operation error`（新增） | （源码无 KDoc 说明） | 无参 | 无返回值（`Unit`） | — |
+| `strips csi color and cursor sequences`（新增） | （源码无 KDoc 说明） | 无参 | 无返回值（`Unit`） | — |
+| `strips osc terminated by bel and by escape backslash`（新增） | （源码无 KDoc 说明） | 无参 | 无返回值（`Unit`） | — |
+| `strips charset selection and a lone escape`（新增） | （源码无 KDoc 说明） | 无参 | 无返回值（`Unit`） | — |
+| `keeps ordinary brackets and text untouched`（新增） | （源码无 KDoc 说明） | 无参 | 无返回值（`Unit`） | — |
+| `normalizes crlf and lone cr`（新增） | （源码无 KDoc 说明） | 无参 | 无返回值（`Unit`） | — |
+| `handles a realistic device prompt`（新增） | （源码无 KDoc 说明） | 无参 | 无返回值（`Unit`） | — |
+| `port must be in 1 to 65535`（新增） | （源码无 KDoc 说明） | 无参 | 无返回值（`Unit`） | — |
+| `local addresses never include loopback`（新增） | （源码无 KDoc 说明） | 无参 | 无返回值（`Unit`） | — |
+| `fmtParams`（修改） | （源码无 KDoc 说明） | `params`: `JSONObject?` | 返回 `String` | — |
+| `buildSceneDetail`（修改） | 场景明细文本：触发条件 / 执行条件 / 执行动作。 | `sj`: `JSONObject` | 返回 `String` | — |
+| `handlePacket`（修改） | Parse one heartbeat packet; returns GatewayInfo if it matches the protocol. | `text`: `String`，`srcIp`: `String` | 无返回值（`Unit`） | — |
+
 
 ## 附录：涉及数据库操作的函数索引
 
