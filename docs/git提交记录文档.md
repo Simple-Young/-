@@ -3,8 +3,8 @@
 | 项目 | 内容 |
 |---|---|
 | 仓库 | debug_assist（现场设备调试助手 Android App，Kotlin） |
-| 提交范围 | `d5c7e03` → `f427d10`，共 **158** 个提交（2026-12-11 → 2026-12-18） |
-| 生成时间 | 2026-12-18 14:40 |
+| 提交范围 | `d5c7e03` → `99abb74`，共 **171** 个提交（2026-12-11 → 2026-12-18） |
+| 生成时间 | 2026-12-18 10:00 |
 | 作者 | AtlanTZ-Debian13、atlantz |
 
 ## 文档说明
@@ -34,8 +34,8 @@
 | 2026-12-14 | 46 | 101 | 3029 | 3369 | 51 | 74 | 102 |
 | 2026-12-15 | 3 | 9 | 592 | 24 | 18 | 0 | 6 |
 | 2026-12-16 | 13 | 19 | 562 | 175 | 6 | 0 | 25 |
-| 2026-12-18 | 3 | 17 | 747 | 9 | 67 | 0 | 5 |
-| **合计** | **158** | **370** | **16553** | **4967** | **487** | **82** | **337** |
+| 2026-12-18 | 16 | 45 | 3590 | 276 | 67 | 0 | 10 |
+| **合计** | **171** | **398** | **19396** | **5234** | **487** | **82** | **342** |
 
 ## 目录
 
@@ -212,11 +212,24 @@
   - [154. `75eefc7` fix: 详情头部真正移入顶栏——覆盖「已连接网关」Tab 入口，删除详情页残留头部行](#commit-154)
   - [155. `b92e145` fix: 详情顶栏 MAC 显示为 clientId 形式（无冒号大写），去掉 MAC 前缀](#commit-155)
 
-- **七、2026-12-18（3 个提交）**
+- **七、2026-12-18（16 个提交）**
 
   - [156. `e8881d2` chore: 发布 v0.2.1——版本升至 0.2.1（versionCode 3），release 包改用独立签名（密钥在仓库外），debug 包移至 debug 分支](#commit-156)
   - [157. `65ee353` fix: HTTP 文件服务的根目录判断改为按路径段比较——此前同级目录（root 与 root2）会被误判为根目录之内，可被越权读取](#commit-157)
   - [158. `f427d10` test: 新增 JVM 单元测试 43 例——TFTP 回环收发（RRQ/WRQ/多块/blksize 协商/非法请求）、网关心跳解析、局域网扫描、路由器设备列表、ANSI 剥离、场景明细](#commit-158)
+  - [159. `781906d` chore: 忽略 Python 字节码缓存与 Kotlin 会话目录（__pycache__/、*.pyc、.kotlin/）](#commit-159)
+  - [160. `a9b59c9` feat: 提交记录文档生成器 tools/commitdoc——按规则增量更新《Git 提交记录文档》，不依赖大模型](#commit-160)
+  - [161. `0b0edee` ci: 新增 GitHub Actions 流水线——推送后单元测试 + 构建 → 模拟器冒烟 → 自动发版（快进 master、打标签、建 Release、更新提交记录文档）](#commit-161)
+  - [162. `95802cc` feat: 新增 scripts/bump_version.py——patch|minor|major 抬版本号并推送 debug，一步触发发版流程](#commit-162)
+  - [163. `87c26ae` docs: README 改写分支与自动化流程说明（debug / master、发版时机、Secrets、检查更新、提交记录文档），修正过时的功能表（已删除的内嵌 broker、手动文件服务页）](#commit-163)
+  - [164. `4d93095` feat: 新增 scripts/ci/set_secrets.py——把本机的发布密钥库和口令直接写入 GitHub 仓库 Secrets（免去手工粘贴），README 补充用法](#commit-164)
+  - [165. `cf54096` fix(ci): 模拟器 Action 改为 reactivecircus/android-emulator-runner@v2——该 Action 没有大版本 v3，冒烟作业在 Set up job 即失败](#commit-165)
+  - [166. `fb97881` feat: 网关信息页改为下拉刷新，去掉「刷新」按钮——zigbee（WebTab）与 PLC（PlcInfoTab）两处；PLC 页同时去掉顶部线性进度条，相关提示文案改为「下拉刷新」](#commit-166)
+  - [167. `7967837` fix: 提示文案与升级手册同步下拉刷新——不再指向已删除的「刷新」按钮；手册里的 Tab 名由「网关概览」更正为「网关信息」（.md 与 .docx 同步）](#commit-167)
+  - [168. `66ef71a` chore: 发布 v0.2.2——版本升至 0.2.2（versionCode 4）](#commit-168)
+  - [169. `6a95ec5` fix(ci): set_secrets.py 写入 Secret 报 422（公钥不是最新版本）时重新取公钥并退避重试](#commit-169)
+  - [170. `d3609de` ci: 发版增加 check-keystore（Secrets 解出的密钥库先核对证书指纹）；verify 失败时打印实际签名者](#commit-170)
+  - [171. `99abb74` fix(ci): release.py verify 兼容新版 apksigner 的输出格式（runner 上按签名方案分列「V2 Signer: …」，旧脚本只认「Signer #1 …」而误报非发布证书）；--build-tools 指定后只用该目录](#commit-171)
 
 ## 一、2026-12-11（21 个提交）
 
@@ -6918,7 +6931,7 @@ zigbee 中枢网关的详情页此前只能看网关信息、设备列表、日�
 |---|---|---|---|---|
 | `AppScaffold`（修改） | 应用主脚手架 Composable，顶栏详情头部本次调整第二行网关标识的格式：从 `clientIds`（回退 `macs`）取值后去冒号转大写，以 clientId 形式（如 `4C5A001DEF70`）直接显示、去掉「MAC 」前缀，为空仍不显示该行；左侧类型标签、状态·IP 行及两个入口覆盖逻辑不变 | 无参；读取当前路由与返回栈参数 `ip`（缺失时回退 `GatewaySessionRegistry.currentIp`）、`GatewaySessionRegistry` 的 `sessions`/`clientIds`/`macs` 及匹配会话的 `ssh.state`/`telnet.state` 流 | 无返回；渲染抽屉、顶栏（详情入口下标题区为类型+状态/IP/clientId）及各目的地内容 | — |
 
-## 七、2026-12-18（3 个提交）
+## 七、2026-12-18（16 个提交）
 
 <a id="commit-156"></a>
 
@@ -7178,6 +7191,369 @@ zigbee 中枢网关的详情页此前只能看网关信息、设备列表、日�
 | `handlePacket`（修改） | Parse one heartbeat packet; returns GatewayInfo if it matches the protocol. | `text`: `String`，`srcIp`: `String` | 无返回值（`Unit`） | — |
 
 
+<a id="commit-159"></a>
+
+### 159. `781906d` chore: 忽略 Python 字节码缓存与 Kotlin 会话目录（__pycache__/、*.pyc、.kotlin/）
+
+**时间**：2026-12-18 14:47:34 +0800　**作者**：AtlanTZ-Debian13　**变更规模**：1 个文件，+3 / −0 行
+
+#### 159.1 提交更改描述
+
+提交标题：chore: 忽略 Python 字节码缓存与 Kotlin 会话目录（__pycache__/、*.pyc、.kotlin/）。
+本次提交变更 1 个文件（+3 / −0 行）：未新增 / 删除 / 修改 Kotlin 函数；另有类型 / 属性变更 0 处、非函数行改动 0 处、非 Kotlin 文件 1 个。
+
+#### 159.2 更改文件
+
+| 状态 | 文件 | +新增行 | −删除行 |
+|---|---|---|---|
+| 修改 | `.gitignore` | 3 | 0 |
+
+#### 159.3 更改函数（新增 / 删除 / 修改）
+
+本次提交未新增 / 删除 / 修改任何 Kotlin 函数（仅涉及类型、属性、非函数行或非 Kotlin 文件）。
+
+#### 159.4 其他变更说明（类型 / 属性 / 非函数行 / 非 Kotlin 文件）
+
+- 非 Kotlin 文件：修改 `.gitignore`（+3/−0）
+
+<a id="commit-160"></a>
+
+### 160. `a9b59c9` feat: 提交记录文档生成器 tools/commitdoc——按规则增量更新《Git 提交记录文档》，不依赖大模型
+
+**时间**：2026-12-18 14:47:34 +0800　**作者**：AtlanTZ-Debian13　**变更规模**：7 个文件，+1438 / −0 行
+
+#### 160.1 提交更改描述
+
+提交标题：feat: 提交记录文档生成器 tools/commitdoc——按规则增量更新《Git 提交记录文档》，不依赖大模型。提交正文：kotlin_diff：Kotlin 轻量词法 + -U0 diff 逐行归属，提取新增 / 删除 / 修改的函数（支持反引号命名的测试函数） summarize：概括取 KDoc 首句，输入 / 输出取自签名，数据库操作按函数体内的 SQLite / SQL 调用识别 docfile：只追加新小节并重算元信息、统计、目录、数据库索引，已有小节原样保留 update：命令行入口（默认更新 / --check 检查是否落后 / --dry-run 预览），跳过合并提交和只改该文档的提交。
+本次提交变更 7 个文件（+1438 / −0 行）：未新增 / 删除 / 修改 Kotlin 函数；另有类型 / 属性变更 0 处、非函数行改动 0 处、非 Kotlin 文件 7 个。
+
+#### 160.2 更改文件
+
+| 状态 | 文件 | +新增行 | −删除行 |
+|---|---|---|---|
+| 新增 | `tools/commitdoc/__init__.py` | 9 | 0 |
+| 新增 | `tools/commitdoc/docfile.py` | 263 | 0 |
+| 新增 | `tools/commitdoc/kotlin_diff.py` | 486 | 0 |
+| 新增 | `tools/commitdoc/summarize.py` | 327 | 0 |
+| 新增 | `tools/commitdoc/tests/__init__.py` | 0 | 0 |
+| 新增 | `tools/commitdoc/tests/test_commitdoc.py` | 299 | 0 |
+| 新增 | `tools/commitdoc/update.py` | 54 | 0 |
+
+#### 160.3 更改函数（新增 / 删除 / 修改）
+
+本次提交未新增 / 删除 / 修改任何 Kotlin 函数（仅涉及类型、属性、非函数行或非 Kotlin 文件）。
+
+#### 160.4 其他变更说明（类型 / 属性 / 非函数行 / 非 Kotlin 文件）
+
+- 非 Kotlin 文件：新增 `tools/commitdoc/__init__.py`（+9/−0）、新增 `tools/commitdoc/docfile.py`（+263/−0）、新增 `tools/commitdoc/kotlin_diff.py`（+486/−0）、新增 `tools/commitdoc/summarize.py`（+327/−0）、新增 `tools/commitdoc/tests/__init__.py`（+0/−0）、新增 `tools/commitdoc/tests/test_commitdoc.py`（+299/−0）、新增 `tools/commitdoc/update.py`（+54/−0）
+
+<a id="commit-161"></a>
+
+### 161. `0b0edee` ci: 新增 GitHub Actions 流水线——推送后单元测试 + 构建 → 模拟器冒烟 → 自动发版（快进 master、打标签、建 Release、更新提交记录文档）
+
+**时间**：2026-12-18 14:52:44 +0800　**作者**：AtlanTZ-Debian13　**变更规模**：5 个文件，+858 / −6 行
+
+#### 161.1 提交更改描述
+
+提交标题：ci: 新增 GitHub Actions 流水线——推送后单元测试 + 构建 → 模拟器冒烟 → 自动发版（快进 master、打标签、建 Release、更新提交记录文档）。提交正文：pipeline.yml：detect 判断是否发版（debug 上 versionName 没有对应 v<版本> 标签，或手动选择 release）； build-test 跑 JVM 单元测试并出 debug 包；smoke 在 API 34 模拟器上启动、切 Tab、锁屏下启动；release 用 Secrets 构建签名包并校验证书指纹，然后发版。手动运行可选 build-only（只校验签名包） scripts/ci/release.py：detect / verify / notes / manifest / publish，可安全重跑（标签、Release、master、 文档只在落后时推进） scripts/ci/smoke.py：只依赖 adb 的冒烟测试，本机与 CI 共用，默认只操作模拟器 scripts/ci/test_summary.py：把 JUnit 结果写进作业摘要 settings.gradle.kts：阿里云镜像仅在非 GitHub Actions 环境生效。
+本次提交变更 5 个文件（+858 / −6 行）：未新增 / 删除 / 修改 Kotlin 函数；另有类型 / 属性变更 0 处、非函数行改动 0 处、非 Kotlin 文件 5 个。
+
+#### 161.2 更改文件
+
+| 状态 | 文件 | +新增行 | −删除行 |
+|---|---|---|---|
+| 新增 | `.github/workflows/pipeline.yml` | 209 | 0 |
+| 新增 | `scripts/ci/release.py` | 371 | 0 |
+| 新增 | `scripts/ci/smoke.py` | 227 | 0 |
+| 新增 | `scripts/ci/test_summary.py` | 36 | 0 |
+| 修改 | `settings.gradle.kts` | 15 | 6 |
+
+#### 161.3 更改函数（新增 / 删除 / 修改）
+
+本次提交未新增 / 删除 / 修改任何 Kotlin 函数（仅涉及类型、属性、非函数行或非 Kotlin 文件）。
+
+#### 161.4 其他变更说明（类型 / 属性 / 非函数行 / 非 Kotlin 文件）
+
+- 非 Kotlin 文件：新增 `.github/workflows/pipeline.yml`（+209/−0）、新增 `scripts/ci/release.py`（+371/−0）、新增 `scripts/ci/smoke.py`（+227/−0）、新增 `scripts/ci/test_summary.py`（+36/−0）、修改 `settings.gradle.kts`（+15/−6）
+
+<a id="commit-162"></a>
+
+### 162. `95802cc` feat: 新增 scripts/bump_version.py——patch|minor|major 抬版本号并推送 debug，一步触发发版流程
+
+**时间**：2026-12-18 14:52:44 +0800　**作者**：AtlanTZ-Debian13　**变更规模**：1 个文件，+105 / −0 行
+
+#### 162.1 提交更改描述
+
+提交标题：feat: 新增 scripts/bump_version.py——patch|minor|major 抬版本号并推送 debug，一步触发发版流程。
+本次提交变更 1 个文件（+105 / −0 行）：未新增 / 删除 / 修改 Kotlin 函数；另有类型 / 属性变更 0 处、非函数行改动 0 处、非 Kotlin 文件 1 个。
+
+#### 162.2 更改文件
+
+| 状态 | 文件 | +新增行 | −删除行 |
+|---|---|---|---|
+| 新增 | `scripts/bump_version.py` | 105 | 0 |
+
+#### 162.3 更改函数（新增 / 删除 / 修改）
+
+本次提交未新增 / 删除 / 修改任何 Kotlin 函数（仅涉及类型、属性、非函数行或非 Kotlin 文件）。
+
+#### 162.4 其他变更说明（类型 / 属性 / 非函数行 / 非 Kotlin 文件）
+
+- 非 Kotlin 文件：新增 `scripts/bump_version.py`（+105/−0）
+
+<a id="commit-163"></a>
+
+### 163. `87c26ae` docs: README 改写分支与自动化流程说明（debug / master、发版时机、Secrets、检查更新、提交记录文档），修正过时的功能表（已删除的内嵌 broker、手动文件服务页）
+
+**时间**：2026-12-18 14:52:44 +0800　**作者**：AtlanTZ-Debian13　**变更规模**：1 个文件，+68 / −26 行
+
+#### 163.1 提交更改描述
+
+提交标题：docs: README 改写分支与自动化流程说明（debug / master、发版时机、Secrets、检查更新、提交记录文档），修正过时的功能表（已删除的内嵌 broker、手动文件服务页）。
+本次提交变更 1 个文件（+68 / −26 行）：未新增 / 删除 / 修改 Kotlin 函数；另有类型 / 属性变更 0 处、非函数行改动 0 处、非 Kotlin 文件 1 个。
+
+#### 163.2 更改文件
+
+| 状态 | 文件 | +新增行 | −删除行 |
+|---|---|---|---|
+| 修改 | `README.md` | 68 | 26 |
+
+#### 163.3 更改函数（新增 / 删除 / 修改）
+
+本次提交未新增 / 删除 / 修改任何 Kotlin 函数（仅涉及类型、属性、非函数行或非 Kotlin 文件）。
+
+#### 163.4 其他变更说明（类型 / 属性 / 非函数行 / 非 Kotlin 文件）
+
+- 非 Kotlin 文件：修改 `README.md`（+68/−26）
+
+<a id="commit-164"></a>
+
+### 164. `4d93095` feat: 新增 scripts/ci/set_secrets.py——把本机的发布密钥库和口令直接写入 GitHub 仓库 Secrets（免去手工粘贴），README 补充用法
+
+**时间**：2026-12-18 14:54:08 +0800　**作者**：AtlanTZ-Debian13　**变更规模**：2 个文件，+92 / −0 行
+
+#### 164.1 提交更改描述
+
+提交标题：feat: 新增 scripts/ci/set_secrets.py——把本机的发布密钥库和口令直接写入 GitHub 仓库 Secrets（免去手工粘贴），README 补充用法。
+本次提交变更 2 个文件（+92 / −0 行）：未新增 / 删除 / 修改 Kotlin 函数；另有类型 / 属性变更 0 处、非函数行改动 0 处、非 Kotlin 文件 2 个。
+
+#### 164.2 更改文件
+
+| 状态 | 文件 | +新增行 | −删除行 |
+|---|---|---|---|
+| 修改 | `README.md` | 2 | 0 |
+| 新增 | `scripts/ci/set_secrets.py` | 90 | 0 |
+
+#### 164.3 更改函数（新增 / 删除 / 修改）
+
+本次提交未新增 / 删除 / 修改任何 Kotlin 函数（仅涉及类型、属性、非函数行或非 Kotlin 文件）。
+
+#### 164.4 其他变更说明（类型 / 属性 / 非函数行 / 非 Kotlin 文件）
+
+- 非 Kotlin 文件：修改 `README.md`（+2/−0）、新增 `scripts/ci/set_secrets.py`（+90/−0）
+
+<a id="commit-165"></a>
+
+### 165. `cf54096` fix(ci): 模拟器 Action 改为 reactivecircus/android-emulator-runner@v2——该 Action 没有大版本 v3，冒烟作业在 Set up job 即失败
+
+**时间**：2026-12-18 14:58:43 +0800　**作者**：AtlanTZ-Debian13　**变更规模**：1 个文件，+1 / −1 行
+
+#### 165.1 提交更改描述
+
+提交标题：fix(ci): 模拟器 Action 改为 reactivecircus/android-emulator-runner@v2——该 Action 没有大版本 v3，冒烟作业在 Set up job 即失败。
+本次提交变更 1 个文件（+1 / −1 行）：未新增 / 删除 / 修改 Kotlin 函数；另有类型 / 属性变更 0 处、非函数行改动 0 处、非 Kotlin 文件 1 个。
+
+#### 165.2 更改文件
+
+| 状态 | 文件 | +新增行 | −删除行 |
+|---|---|---|---|
+| 修改 | `.github/workflows/pipeline.yml` | 1 | 1 |
+
+#### 165.3 更改函数（新增 / 删除 / 修改）
+
+本次提交未新增 / 删除 / 修改任何 Kotlin 函数（仅涉及类型、属性、非函数行或非 Kotlin 文件）。
+
+#### 165.4 其他变更说明（类型 / 属性 / 非函数行 / 非 Kotlin 文件）
+
+- 非 Kotlin 文件：修改 `.github/workflows/pipeline.yml`（+1/−1）
+
+<a id="commit-166"></a>
+
+### 166. `fb97881` feat: 网关信息页改为下拉刷新，去掉「刷新」按钮——zigbee（WebTab）与 PLC（PlcInfoTab）两处；PLC 页同时去掉顶部线性进度条，相关提示文案改为「下拉刷新」
+
+**时间**：2026-12-18 15:34:40 +0800　**作者**：AtlanTZ-Debian13　**变更规模**：1 个文件，+202 / −204 行
+
+#### 166.1 提交更改描述
+
+提交标题：feat: 网关信息页改为下拉刷新，去掉「刷新」按钮——zigbee（WebTab）与 PLC（PlcInfoTab）两处；PLC 页同时去掉顶部线性进度条，相关提示文案改为「下拉刷新」。
+本次提交变更 1 个文件（+202 / −204 行）：修改函数 3 个（`WebTab`、`DeviceListTab`、`PlcInfoTab`）；另有类型 / 属性变更 0 处、非函数行改动 1 处、非 Kotlin 文件 0 个。
+
+#### 166.2 更改文件
+
+| 状态 | 文件 | +新增行 | −删除行 |
+|---|---|---|---|
+| 修改 | `ui/gateway/GatewayDetailScreen.kt` | 202 | 204 |
+
+#### 166.3 更改函数（新增 / 删除 / 修改）
+
+| 变更类型 | 函数 | 位置 |
+|---|---|---|
+| 修改 | `WebTab` | `ui/gateway/GatewayDetailScreen.kt:432` |
+| 修改 | `DeviceListTab` | `ui/gateway/GatewayDetailScreen.kt:632` |
+| 修改 | `PlcInfoTab` | `ui/gateway/GatewayDetailScreen.kt:1725` |
+
+#### 166.4 其他变更说明（类型 / 属性 / 非函数行 / 非 Kotlin 文件）
+
+- 非函数行改动：`ui/gateway/GatewayDetailScreen.kt`（文件级（import/顶层声明等），4 行）
+
+#### 166.5 函数概括（输入 / 输出 / 数据库操作）
+
+| 函数 | 概括 | 输入 | 输出 | 数据库操作 |
+|---|---|---|---|---|
+| `WebTab`（修改） | （源码无 KDoc 说明） | `vm`: `GatewayDetailViewModel` | 无返回值（`Unit`） | — |
+| `DeviceListTab`（修改） | （源码无 KDoc 说明） | `vm`: `GatewayDetailViewModel` | 无返回值（`Unit`） | — |
+| `PlcInfoTab`（修改） | （源码无 KDoc 说明） | `vm`: `GatewayDetailViewModel` | 无返回值（`Unit`） | — |
+
+<a id="commit-167"></a>
+
+### 167. `7967837` fix: 提示文案与升级手册同步下拉刷新——不再指向已删除的「刷新」按钮；手册里的 Tab 名由「网关概览」更正为「网关信息」（.md 与 .docx 同步）
+
+**时间**：2026-12-18 15:38:34 +0800　**作者**：AtlanTZ-Debian13　**变更规模**：4 个文件，+8 / −8 行
+
+#### 167.1 提交更改描述
+
+提交标题：fix: 提示文案与升级手册同步下拉刷新——不再指向已删除的「刷新」按钮；手册里的 Tab 名由「网关概览」更正为「网关信息」（.md 与 .docx 同步）。
+本次提交变更 4 个文件（+8 / −8 行）：修改函数 2 个（`DeviceListTab`、`enrichDevicesFromDb`）；另有类型 / 属性变更 0 处、非函数行改动 1 处、非 Kotlin 文件 2 个。
+
+#### 167.2 更改文件
+
+| 状态 | 文件 | +新增行 | −删除行 |
+|---|---|---|---|
+| 修改 | `ui/gateway/GatewayDetailScreen.kt` | 1 | 1 |
+| 修改 | `ui/gateway/GatewayDetailViewModel.kt` | 2 | 2 |
+| 修改 | `docs/网关本地升级操作手册.docx` | 二进制 | 二进制 |
+| 修改 | `docs/网关本地升级操作手册.md` | 5 | 5 |
+
+#### 167.3 更改函数（新增 / 删除 / 修改）
+
+| 变更类型 | 函数 | 位置 |
+|---|---|---|
+| 修改 | `DeviceListTab` | `ui/gateway/GatewayDetailScreen.kt:632` |
+| 修改 | `enrichDevicesFromDb` | `ui/gateway/GatewayDetailViewModel.kt:160` |
+
+#### 167.4 其他变更说明（类型 / 属性 / 非函数行 / 非 Kotlin 文件）
+
+- 非函数行改动：`ui/gateway/GatewayDetailViewModel.kt`（类 `GatewayDetailViewModel`（非函数行），2 行）
+- 非 Kotlin 文件：修改 `docs/网关本地升级操作手册.docx`（+0/−0）、修改 `docs/网关本地升级操作手册.md`（+5/−5）
+
+#### 167.5 函数概括（输入 / 输出 / 数据库操作）
+
+| 函数 | 概括 | 输入 | 输出 | 数据库操作 |
+|---|---|---|---|---|
+| `DeviceListTab`（修改） | （源码无 KDoc 说明） | `vm`: `GatewayDetailViewModel` | 无返回值（`Unit`） | — |
+| `enrichDevicesFromDb`（修改） | Download gateway.db + database_rexsdk and merge per-device metadata the HTTP API doesn't provide: - gateway.db.BaseInfo: add time (CreateTime), ModelId - datab… | 无参 | 无返回值（`Unit`） | 网关侧数据库文件（拉取到本地后打开）；`openDatabase`；`rawQuery`；`SELECT MACAddress, Version, CreateTime, ModelId FROM BaseInfo`；`SELECT MACAddr, ManufacturerName FROM SDKBase`；`SELECT MACAddr, SWBuildId, DateCode FROM SDKExtend`；`SELECT Key, Value FROM Plugin |
+
+<a id="commit-168"></a>
+
+### 168. `66ef71a` chore: 发布 v0.2.2——版本升至 0.2.2（versionCode 4）
+
+**时间**：2026-12-18 16:35:56 +0800　**作者**：AtlanTZ-Debian13　**变更规模**：1 个文件，+2 / −2 行
+
+#### 168.1 提交更改描述
+
+提交标题：chore: 发布 v0.2.2——版本升至 0.2.2（versionCode 4）。
+本次提交变更 1 个文件（+2 / −2 行）：未新增 / 删除 / 修改 Kotlin 函数；另有类型 / 属性变更 0 处、非函数行改动 0 处、非 Kotlin 文件 1 个。
+
+#### 168.2 更改文件
+
+| 状态 | 文件 | +新增行 | −删除行 |
+|---|---|---|---|
+| 修改 | `app/build.gradle.kts` | 2 | 2 |
+
+#### 168.3 更改函数（新增 / 删除 / 修改）
+
+本次提交未新增 / 删除 / 修改任何 Kotlin 函数（仅涉及类型、属性、非函数行或非 Kotlin 文件）。
+
+#### 168.4 其他变更说明（类型 / 属性 / 非函数行 / 非 Kotlin 文件）
+
+- 非 Kotlin 文件：修改 `app/build.gradle.kts`（+2/−2）
+
+<a id="commit-169"></a>
+
+### 169. `6a95ec5` fix(ci): set_secrets.py 写入 Secret 报 422（公钥不是最新版本）时重新取公钥并退避重试
+
+**时间**：2026-12-18 17:16:36 +0800　**作者**：AtlanTZ-Debian13　**变更规模**：1 个文件，+20 / −7 行
+
+#### 169.1 提交更改描述
+
+提交标题：fix(ci): set_secrets.py 写入 Secret 报 422（公钥不是最新版本）时重新取公钥并退避重试。
+本次提交变更 1 个文件（+20 / −7 行）：未新增 / 删除 / 修改 Kotlin 函数；另有类型 / 属性变更 0 处、非函数行改动 0 处、非 Kotlin 文件 1 个。
+
+#### 169.2 更改文件
+
+| 状态 | 文件 | +新增行 | −删除行 |
+|---|---|---|---|
+| 修改 | `scripts/ci/set_secrets.py` | 20 | 7 |
+
+#### 169.3 更改函数（新增 / 删除 / 修改）
+
+本次提交未新增 / 删除 / 修改任何 Kotlin 函数（仅涉及类型、属性、非函数行或非 Kotlin 文件）。
+
+#### 169.4 其他变更说明（类型 / 属性 / 非函数行 / 非 Kotlin 文件）
+
+- 非 Kotlin 文件：修改 `scripts/ci/set_secrets.py`（+20/−7）
+
+<a id="commit-170"></a>
+
+### 170. `d3609de` ci: 发版增加 check-keystore（Secrets 解出的密钥库先核对证书指纹）；verify 失败时打印实际签名者
+
+**时间**：2026-12-18 17:36:27 +0800　**作者**：AtlanTZ-Debian13　**变更规模**：2 个文件，+30 / −2 行
+
+#### 170.1 提交更改描述
+
+提交标题：ci: 发版增加 check-keystore（Secrets 解出的密钥库先核对证书指纹）；verify 失败时打印实际签名者。
+本次提交变更 2 个文件（+30 / −2 行）：未新增 / 删除 / 修改 Kotlin 函数；另有类型 / 属性变更 0 处、非函数行改动 0 处、非 Kotlin 文件 2 个。
+
+#### 170.2 更改文件
+
+| 状态 | 文件 | +新增行 | −删除行 |
+|---|---|---|---|
+| 修改 | `.github/workflows/pipeline.yml` | 2 | 0 |
+| 修改 | `scripts/ci/release.py` | 28 | 2 |
+
+#### 170.3 更改函数（新增 / 删除 / 修改）
+
+本次提交未新增 / 删除 / 修改任何 Kotlin 函数（仅涉及类型、属性、非函数行或非 Kotlin 文件）。
+
+#### 170.4 其他变更说明（类型 / 属性 / 非函数行 / 非 Kotlin 文件）
+
+- 非 Kotlin 文件：修改 `.github/workflows/pipeline.yml`（+2/−0）、修改 `scripts/ci/release.py`（+28/−2）
+
+<a id="commit-171"></a>
+
+### 171. `99abb74` fix(ci): release.py verify 兼容新版 apksigner 的输出格式（runner 上按签名方案分列「V2 Signer: …」，旧脚本只认「Signer #1 …」而误报非发布证书）；--build-tools 指定后只用该目录
+
+**时间**：2026-12-18 17:49:44 +0800　**作者**：AtlanTZ-Debian13　**变更规模**：1 个文件，+16 / −11 行
+
+#### 171.1 提交更改描述
+
+提交标题：fix(ci): release.py verify 兼容新版 apksigner 的输出格式（runner 上按签名方案分列「V2 Signer: …」，旧脚本只认「Signer #1 …」而误报非发布证书）；--build-tools 指定后只用该目录。
+本次提交变更 1 个文件（+16 / −11 行）：未新增 / 删除 / 修改 Kotlin 函数；另有类型 / 属性变更 0 处、非函数行改动 0 处、非 Kotlin 文件 1 个。
+
+#### 171.2 更改文件
+
+| 状态 | 文件 | +新增行 | −删除行 |
+|---|---|---|---|
+| 修改 | `scripts/ci/release.py` | 16 | 11 |
+
+#### 171.3 更改函数（新增 / 删除 / 修改）
+
+本次提交未新增 / 删除 / 修改任何 Kotlin 函数（仅涉及类型、属性、非函数行或非 Kotlin 文件）。
+
+#### 171.4 其他变更说明（类型 / 属性 / 非函数行 / 非 Kotlin 文件）
+
+- 非 Kotlin 文件：修改 `scripts/ci/release.py`（+16/−11）
+
 ## 附录：涉及数据库操作的函数索引
 
 从各提交的「函数概括」表中筛出「数据库操作」列非空的函数，按提交顺序排列（同一函数可能在多个提交中多次出现）。
@@ -7246,3 +7622,4 @@ zigbee 中枢网关的详情页此前只能看网关信息、设备列表、日�
 | [140 `8d376f0`](#commit-140) | `addMessage`（修改） | 经 `MqttLogStore.insertAsync` 间接执行：`mqtt_log`（App 本地 SQLite）· INSERT 单条（异步） |
 | [141 `8b91455`](#commit-141) | `loadScenes`（新增） | `gateway.db（网关侧，经 gwFetchFile→ssh.fetchFile 拉取到本地缓存 remote_gateway.db 后 SQLiteDatabase 只读打开）· SELECT BindInfo · 取 SrcMac/DstMac/SrcProperty/DstProperty/BindMode 全表` |
 | [142 `1ada101`](#commit-142) | `loadScenes`（修改） | `gateway.db（网关侧，经 gwFetchFile→ssh.fetchFile 拉取到本地缓存 remote_gateway.db 后 SQLiteDatabase 只读打开）· SELECT BindInfo · 取 SrcMac/DstMac/SrcProperty/DstProperty/BindMode 全表` |
+| [167 `7967837`](#commit-167) | `enrichDevicesFromDb`（修改） | 网关侧数据库文件（拉取到本地后打开）；`openDatabase`；`rawQuery`；`SELECT MACAddress, Version, CreateTime, ModelId FROM BaseInfo`；`SELECT MACAddr, ManufacturerName FROM SDKBase`；`SELECT MACAddr, SWBuildId, DateCode FROM SDKExtend`；`SELECT Key, Value FROM Plugin |
