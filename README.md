@@ -67,6 +67,8 @@ debug（日常开发）─推送→ 单元测试 + 构建 → 模拟器冒烟 �
 
 密钥库与口令不进仓库：本机构建时放在 `~/.config/debug-assist/signing/release-signing.properties`（`storeFile` / `storePassword` / `keyAlias` / `keyPassword`），换机器用环境变量 `DEBUG_ASSIST_SIGNING` 指向该文件；文件不存在时只会产出未签名包。密钥务必另行备份——丢了就无法覆盖升级。发布证书的 SHA-256 指纹写在 `scripts/ci/release.py` 里，流水线会校验签名包确实由它签出。
 
+不必手工粘贴这 4 个值：`GH_TOKEN=<对该仓库有 Secrets 读写权限的 token> python3 scripts/ci/set_secrets.py` 会读取本机的密钥库和属性文件直接写入（需要 `pip install pynacl`；加 `--dry-run` 只检查本地文件）。
+
 release 包与 debug 包签名不同，已装 debug 版的设备需要先卸载再安装。
 
 ### App 内「检查更新」
