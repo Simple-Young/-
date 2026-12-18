@@ -108,7 +108,12 @@ def cmd_detect(a):
 # verify
 # --------------------------------------------------------------------------
 def find_build_tools(repo, override=None):
-    candidates = [override] if override else []
+    usable = lambda c: os.path.isfile(os.path.join(c, 'apksigner')) and os.path.isfile(os.path.join(c, 'aapt'))
+    if override:                      # explicitly given: use exactly this one
+        if not usable(override):
+            fail('%s 里没有 apksigner / aapt' % override)
+        return override
+    candidates = []
     roots = [os.environ.get(v) for v in ('ANDROID_HOME', 'ANDROID_SDK_ROOT')]
     local = os.path.join(repo, 'local.properties')
     if os.path.isfile(local):
@@ -118,24 +123,24 @@ def find_build_tools(repo, override=None):
     for root in roots:
         if root and os.path.isdir(os.path.join(root, 'build-tools')):
             candidates += [os.path.join(root, 'build-tools', d) for d in os.listdir(os.path.join(root, 'build-tools'))]
-    usable = [c for c in candidates if os.path.isfile(os.path.join(c, 'apksigner')) and os.path.isfile(os.path.join(c, 'aapt'))]
-    if not usable:
+    usable_dirs = [c for c in candidates if usable(c)]
+    if not usable_dirs:
         fail('找不到 Android build-tools（apksigner / aapt）；请设置 ANDROID_HOME')
-    return max(usable, key=lambda c: [int(x) for x in re.findall(r'\d+', os.path.basename(c))] or [0])
+    return max(usable_dirs, key=lambda c: [int(x) for x in re.findall(r'\d+', os.path.basename(c))] or [0])
 
 
 def cmd_verify(a):
     bt = find_build_tools(a.repo, a.build_tools)
     version, code = read_version(a.repo)
     apksigner = run(os.path.join(bt, 'apksigner'), 'verify', '--verbose', '--print-certs', a.apk).stdout
-    cert = re.search(r'Signer #1 certificate SHA-256 digest: ([0-9a-f]+)', apksigner)
-    if not cert or cert.group(1) != EXPECTED_CERT_SHA256:
-        dn = re.search(r'Signer #1 certificate DN: (.*)', apksigner)
+    # apksigner 的输出随 build-tools 版本而异：34 是「Signer #1 certificate SHA-256 digest:」，更新的版本
+    # 按签名方案分列「V2 Signer: certificate SHA-256 digest:」。各个签名方案都必须是发布证书。
+    digests = sorted(set(re.findall(r'certificate SHA-256 digest: ([0-9a-f]+)', apksigner)))
+    if not digests or digests != [EXPECTED_CERT_SHA256]:
         # 把实际签名者打出来：是没签名、调试证书还是别的密钥库，看日志就知道
-        fail('签名证书不是发布证书（期望 %s，实际 %s%s）\n%s' % (
-            EXPECTED_CERT_SHA256, cert.group(1) if cert else '没有找到签名者',
-            '，' + dn.group(1) if dn else '', apksigner.strip()[-600:]))
-    if 'Verified using v2 scheme (APK Signature Scheme v2): true' not in apksigner:
+        fail('签名证书不是发布证书（期望 %s，实际 %s）\n%s' % (
+            EXPECTED_CERT_SHA256, '、'.join(digests) or '没有找到签名者', apksigner.strip()[-600:]))
+    if not re.search(r'Verified using v2 scheme \(APK Signature Scheme v2\): true|V2 Signer: certificate SHA-256 digest', apksigner):
         fail('安装包没有 v2 签名')
     badging = run(os.path.join(bt, 'aapt'), 'dump', 'badging', a.apk).stdout
     pkg = re.search(r"package: name='([\w.]+)' versionCode='(\d+)' versionName='([^']+)'", badging)
