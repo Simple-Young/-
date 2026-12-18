@@ -49,13 +49,13 @@ data class GwScene(
     val detail: String = "",
 )
 
-private fun fmtParams(params: JSONObject?): String =
+internal fun fmtParams(params: JSONObject?): String =
     params?.let { p ->
         p.keys().asSequence().map { k -> "$k=${p.optString(k)}" }.joinToString(", ")
     } ?: ""
 
 /** 场景明细文本：触发条件 / 执行条件 / 执行动作。 */
-private fun buildSceneDetail(sj: JSONObject): String {
+internal fun buildSceneDetail(sj: JSONObject): String {
     val sb = StringBuilder()
     fun section(title: String, arr: org.json.JSONArray?, render: (JSONObject) -> String) {
         if (arr == null || arr.length() == 0) return

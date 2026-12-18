@@ -89,7 +89,7 @@ class GatewayDiscovery {
     }
 
     /** Parse one heartbeat packet; returns GatewayInfo if it matches the protocol. */
-    private fun handlePacket(text: String, srcIp: String) {
+    internal fun handlePacket(text: String, srcIp: String) {
         appendRaw(text)
         runCatching {
             val root = JSONObject(text)
