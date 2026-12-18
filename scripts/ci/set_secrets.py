@@ -19,6 +19,7 @@ import base64
 import json
 import os
 import sys
+import time
 import urllib.error
 import urllib.request
 
@@ -64,7 +65,7 @@ def main(argv=None):
     except ImportError:
         sys.exit('缺少 PyNaCl：pip install pynacl')
 
-    def call(method, path, data=None):
+    def call(method, path, data=None, fatal=True):
         req = urllib.request.Request('https://api.github.com/repos/' + args.repo + path, data=data, method=method, headers={
             'Authorization': 'Bearer ' + token, 'Accept': 'application/vnd.github+json',
             'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'debug-assist-release',
@@ -73,14 +74,26 @@ def main(argv=None):
             with urllib.request.urlopen(req, timeout=60) as resp:
                 return json.loads(resp.read() or b'{}')
         except urllib.error.HTTPError as e:
-            sys.exit('GitHub %s %s 返回 %d：%s' % (method, path, e.code, e.read().decode('utf-8', 'replace')[:300]))
+            if fatal:
+                sys.exit('GitHub %s %s 返回 %d：%s' % (method, path, e.code, e.read().decode('utf-8', 'replace')[:300]))
+            raise
 
-    key = call('GET', '/actions/secrets/public-key')
-    box = SealedBox(PublicKey(base64.b64decode(key['key'])))
     for name, value in zip(SECRETS, values):
-        call('PUT', '/actions/secrets/' + name, json.dumps({
-            'encrypted_value': base64.b64encode(box.encrypt(value.encode('utf-8'))).decode(),
-            'key_id': key['key']}).encode('utf-8'))
+        for attempt in range(1, 7):
+            # 每次写入前重新取公钥：public-key 接口有缓存，偶尔返回的不是最新版本的 key（此时 PUT 报 422）
+            key = call('GET', '/actions/secrets/public-key')
+            box = SealedBox(PublicKey(base64.b64decode(key['key'])))
+            try:
+                call('PUT', '/actions/secrets/' + name, json.dumps({
+                    'encrypted_value': base64.b64encode(box.encrypt(value.encode('utf-8'))).decode(),
+                    'key_id': key['key_id']}).encode('utf-8'), fatal=False)
+                break
+            except urllib.error.HTTPError as e:
+                body = e.read().decode('utf-8', 'replace')[:300]
+                if e.code != 422 or attempt == 6:
+                    sys.exit('GitHub PUT /actions/secrets/%s 返回 %d：%s' % (name, e.code, body))
+                print('  %s：GitHub 返回 422（公钥版本不是最新），%.0f 秒后重取公钥再试（第 %d 次）' % (name, 5 * attempt, attempt))
+                time.sleep(5 * attempt)
         print('已设置 %s' % name)
     print('完成。流水线「发版」作业现在可以使用签名材料。')
     return 0
